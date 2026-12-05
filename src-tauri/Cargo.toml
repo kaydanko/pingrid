@@ -1,6 +1,6 @@
 [package]
 name = "pingrid"
-version = "0.2.0"
+version = "0.3.0"
 description = "Pingrid — local-first uptime & SSL wallboard"
 authors = ["Syntrope"]
 license = "MIT"
@@ -21,7 +21,7 @@ tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["net", "time", "macros", "io-util"] }
+tokio = { version = "1", features = ["net", "time", "macros", "io-util", "rt"] }
 # ring provider everywhere: no cmake/nasm needed for Windows & Android cross builds.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json", "http2", "charset"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
@@ -48,6 +48,14 @@ debug = false
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+# ping:// — unprivileged ICMP datagram sockets on macOS, Linux and Android.
+[target.'cfg(unix)'.dependencies]
+socket2 = { version = "0.6", features = ["all"] }
+
+# ping:// through the IP Helper API (no admin rights) and the DNS server list for dns://.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_IO"] }
 
 # Native keep-awake for desktop wallboards (IOKit / SetThreadExecutionState / systemd-inhibit).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

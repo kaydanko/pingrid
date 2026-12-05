@@ -1,6 +1,7 @@
 mod awake;
 mod checker;
 mod legacy;
+mod probe;
 mod tls;
 mod updater;
 mod ws;

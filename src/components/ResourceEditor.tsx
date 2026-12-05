@@ -2,7 +2,8 @@ import { useEffect, useId, useState } from 'react';
 import { Loader2, ScanSearch, Trash2 } from 'lucide-react';
 import { Button, FieldLabel, Modal, Segmented, Toggle, cx } from './ui';
 import { actions, useApp } from '../lib/store';
-import { normalizeUrl } from '../lib/importExport';
+import { normalizeUrl, urlProblem } from '../lib/importExport';
+import { SCHEMES, schemeOf, subjectOf } from '../engine/schemes';
 import { uid } from '../lib/defaults';
 import { markUnsaved } from '../lib/unsaved';
 import { monitor } from '../engine/monitor';
@@ -72,7 +73,16 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
 
   const normalized = normalizeUrl(url);
   const sameUrl = !!existing && normalized === (normalizeUrl(existing.url) ?? existing.url);
-  const https = normalized ? hasTls(normalized) : /^(https|wss)/i.test(url.trim()) || !url.includes('://');
+  const https = normalized ? hasTls(normalized) : hasTls(url.includes('://') ? url.trim() : 'https://');
+  const problem = urlProblem(url);
+  const urlError =
+    problem === 'scheme'
+      ? t('editor.urlScheme', { list: Object.keys(SCHEMES).join(', ') })
+      : problem === 'port'
+        ? t('editor.urlPort', { scheme: schemeOf(url) })
+        : problem === 'dnsName'
+          ? t('editor.urlDnsName')
+          : t('editor.urlInvalid');
   const socket = normalized ? isWebSocket(normalized) : /^wss?:\/\//i.test(url.trim());
   const protocolOk = !socket || parseWsProtocols(wsProtocol) !== null;
   const ssl = probe.ssl ?? (sameUrl ? knownSsl : undefined);
@@ -95,7 +105,7 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
     setTouched(true);
     if (!normalized || !intervalOk || !protocolOk) return;
     const patch: Omit<Resource, 'id' | 'createdAt'> = {
-      name: name.trim() || new URL(normalized).hostname,
+      name: name.trim() || subjectOf(normalized),
       url: normalized,
       checkSsl: checkSsl && hasTls(normalized),
       autoRenew: renew === 'detect' ? null : renew === 'auto',
@@ -175,7 +185,7 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
             onBlur={() => {
               setTouched(true);
               if (!name.trim() && normalized) {
-                const host = new URL(normalized).hostname.replace(/^www\./, '');
+                const host = subjectOf(normalized).replace(/^www\./, '');
                 setName(host.charAt(0).toUpperCase() + host.slice(1));
               }
               // Read the certificate right away so the Auto/Manual hint is ready.
@@ -184,7 +194,11 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
               }
             }}
           />
-          {touched && !normalized && url.trim() && <p className="mt-1.5 text-xs text-bad">{t('editor.urlInvalid')}</p>}
+          {touched && !normalized && url.trim() ? (
+            <p className="mt-1.5 text-xs text-bad">{urlError}</p>
+          ) : (
+            <p className="mt-1.5 text-xs leading-relaxed text-muted">{t('editor.urlHint')}</p>
+          )}
         </div>
 
         {socket && (

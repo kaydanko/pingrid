@@ -106,11 +106,27 @@ fn first_attr<'a>(mut it: impl Iterator<Item = &'a AttributeTypeAndValue<'a>>) -
     it.next().and_then(|a| a.as_str().ok()).map(str::to_owned)
 }
 
+/// Reads the certificate at `host:port`. With `url`, host and port come from it,
+/// and schemes that start in plain text (smtp, imap, pop3, ftp, postgres, mysql)
+/// are upgraded first, the way their clients do it.
 #[tauri::command]
-pub async fn inspect_tls(host: String, port: Option<u16>, timeout_ms: Option<u64>) -> Result<SslInfo, String> {
-    let port = port.unwrap_or(443);
+pub async fn inspect_tls(host: Option<String>, port: Option<u16>, timeout_ms: Option<u64>, url: Option<String>) -> Result<SslInfo, String> {
     let limit = Duration::from_millis(timeout_ms.unwrap_or(10_000).clamp(1_000, 60_000));
-    let host = host.trim().trim_start_matches('[').trim_end_matches(']').to_owned();
+    let (host, port, upgrade) = match url {
+        Some(url) => {
+            let u = reqwest::Url::parse(&url).map_err(|e| format!("invalid URL: {e}"))?;
+            let s = crate::probe::scheme::of(&url).ok_or("unsupported scheme")?;
+            if s.tls == crate::probe::scheme::Tls::None {
+                return Err(format!("{}:// has no certificate", s.name));
+            }
+            let (h, p) = crate::probe::scheme::endpoint(&u, &s)?;
+            (h, p, (s.tls == crate::probe::scheme::Tls::StartTls).then_some(s.name))
+        }
+        None => {
+            let h = host.ok_or("host required")?;
+            (h.trim().trim_start_matches('[').trim_end_matches(']').to_owned(), port.unwrap_or(443), None)
+        }
+    };
 
     let verifier = Arc::new(RecordingVerifier {
         inner: webpki_verifier(),
@@ -125,10 +141,15 @@ pub async fn inspect_tls(host: String, port: Option<u16>, timeout_ms: Option<u64
     let connector = TlsConnector::from(Arc::new(config));
     let server_name = ServerName::try_from(host.clone()).map_err(|e| format!("invalid host: {e}"))?;
 
-    let tcp = timeout(limit, TcpStream::connect((host.as_str(), port)))
+    let mut tcp = timeout(limit, TcpStream::connect((host.as_str(), port)))
         .await
         .map_err(|_| "TCP connect timeout".to_string())?
         .map_err(|e| format!("TCP connect failed: {e}"))?;
+    if let Some(scheme) = upgrade {
+        timeout(limit, crate::probe::starttls::upgrade(scheme, &mut tcp))
+            .await
+            .map_err(|_| "TLS upgrade timeout".to_string())??;
+    }
     let stream = timeout(limit, connector.connect(server_name, tcp))
         .await
         .map_err(|_| "TLS handshake timeout".to_string())?
@@ -193,7 +214,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn reads_valid_certificate() {
-        let info = inspect_tls("letsencrypt.org".into(), None, None).await.unwrap();
+        let info = inspect_tls(Some("letsencrypt.org".into()), None, None, None).await.unwrap();
         assert!(info.chain_valid, "{:?}", info.validation_error);
         assert!(info.not_after > info.not_before);
         assert_eq!(info.issuer_org.as_deref(), Some("Let's Encrypt"));
@@ -202,7 +223,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn reports_expired_certificate_without_failing() {
-        let info = inspect_tls("expired.badssl.com".into(), None, None).await.unwrap();
+        let info = inspect_tls(Some("expired.badssl.com".into()), None, None, None).await.unwrap();
         assert!(!info.chain_valid);
         assert!(info.validation_error.unwrap_or_default().to_lowercase().contains("expired"));
         assert!(info.not_after < 1_700_000_000_000);

@@ -168,3 +168,39 @@ describe('proxy checker', () => {
     expect(proxyCalls).toBe(2);
   });
 });
+
+describe('checks the browser cannot make', () => {
+  it('shows app-only without a proxy, and never fetches', async () => {
+    const checker = createChecker('');
+    expect(await checker.checkHttp('ssh://github.com', 5000)).toMatchObject({ ok: false, unsupported: 'app-only' });
+    expect(siteCalls).toBe(0);
+  });
+
+  it('asks the proxy for everything except ping', async () => {
+    onProxy = (u) => json(200, { ok: true, latencyMs: 12, detail: `answered ${u.searchParams.get('url')}` });
+    const { checker } = make();
+    expect(await checker.checkHttp('smtp://mail.example.com', 5000)).toMatchObject({ ok: true, detail: 'answered smtp://mail.example.com' });
+    expect(await checker.checkHttp('ping://1.1.1.1', 5000)).toMatchObject({ unsupported: 'app-only' });
+    expect(proxyCalls).toBe(1);
+  });
+
+  it('says the proxy is down instead of reporting the server down', async () => {
+    onProxy = () => Promise.reject(new TypeError('Failed to fetch'));
+    const { checker } = make();
+    expect(await checker.checkHttp('redis://cache.local', 5000)).toMatchObject({ ok: false, unsupported: 'proxy-down' });
+    expect(siteCalls).toBe(0);
+  });
+
+  it('reads a STARTTLS certificate through the proxy by URL', async () => {
+    let asked: URL | undefined;
+    onProxy = (u) => {
+      asked = u;
+      return json(200, { notBefore: 1, notAfter: 2, issuer: 'R3', issuerOrg: null, subject: 'mail', sans: [], chainValid: true, validationError: null, protocol: 'TLSv1.3' });
+    };
+    const { checker } = make();
+    await checker.inspectTls('smtp://mail.example.com:587', 5000);
+    expect(asked?.pathname).toBe('/tls');
+    expect(asked?.searchParams.get('url')).toBe('smtp://mail.example.com:587');
+    expect(asked?.searchParams.get('port')).toBe('587');
+  });
+});

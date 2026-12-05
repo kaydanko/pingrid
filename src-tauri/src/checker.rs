@@ -41,6 +41,12 @@ pub struct HttpCheck {
     pub latency_ms: u64,
     pub error: Option<String>,
     pub final_url: Option<String>,
+    /// Non-HTTP checks: what the service said (banner, version, record...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The check cannot run on this device (e.g. ping not allowed); not a failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsupported: Option<String>,
 }
 
 /// Wrapper messages from hyper/reqwest that carry no information of their own.
@@ -106,6 +112,9 @@ pub async fn check_http(url: String, timeout_ms: Option<u64>, protocols: Option<
     if crate::ws::is_ws(&url) {
         return crate::ws::check_ws(&url, timeout, &protocols.unwrap_or_default()).await;
     }
+    if crate::probe::handles(&url) {
+        return crate::probe::check(&url, timeout).await;
+    }
     let started = Instant::now();
     let result = check_client()
         .get(&url)
@@ -128,6 +137,8 @@ pub async fn check_http(url: String, timeout_ms: Option<u64>, protocols: Option<
                     Some(format!("HTTP {}", status))
                 },
                 final_url: Some(resp.url().to_string()),
+                detail: None,
+                unsupported: None,
             }
             // Body is dropped unread; we only care about reachability.
         }
@@ -137,6 +148,8 @@ pub async fn check_http(url: String, timeout_ms: Option<u64>, protocols: Option<
             latency_ms,
             error: Some(describe(&e)),
             final_url: None,
+            detail: None,
+            unsupported: None,
         },
     }
 }

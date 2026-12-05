@@ -4,6 +4,7 @@ import { Favicon } from './Favicon';
 import { cx } from './ui';
 import { useNow } from '../hooks/useNow';
 import { useLang, useT } from '../hooks/useT';
+import { schemeOf } from '../engine/schemes';
 import { daysLeft, effectiveAutoRenew, isIntervalSec, issuerLabel, sslLevel, tileTone, type SslLevel } from '../engine/rules';
 import { formatDate, formatDuration, formatInterval, formatTime } from '../i18n';
 import type { Resource, ResourceStatus, Settings } from '../types';
@@ -22,8 +23,8 @@ function prettyUrl(url: string) {
   try {
     const u = new URL(url);
     const path = u.pathname === '/' ? '' : u.pathname;
-    // Sockets keep their scheme, so the tile says what kind of check it is.
-    const scheme = u.protocol === 'ws:' || u.protocol === 'wss:' ? u.protocol + '//' : '';
+    // Everything but plain websites keeps its scheme, so the tile says what kind of check it is.
+    const scheme = u.protocol === 'http:' || u.protocol === 'https:' ? '' : u.protocol + '//';
     return `${scheme}${u.host}${path}${u.search}`;
   } catch {
     return url;
@@ -61,6 +62,14 @@ function TileImpl({ resource: r, status: st, settings, sslCapable, index, onEdit
   const t = useT();
   const lang = useLang();
   const offline = st?.state === 'offline';
+  const notHere = !r.paused && !!st?.unsupported;
+  const notHereText = !st?.unsupported
+    ? ''
+    : st.unsupported === 'app-only'
+      ? t(schemeOf(r.url) === 'ping' ? 'tile.pingAppOnly' : 'tile.appOnly')
+      : st.unsupported === 'proxy-down'
+        ? t('tile.proxyDown')
+        : t('tile.unavailable', { why: st.unsupported });
   // Outage counter shows seconds only during the first minute ("45 с"), then
   // minutes, so 1 s ticks are needed only then. Healthy tiles only need the
   // minute clock (SSL day rollover). All tiles share the same aligned clocks.
@@ -76,6 +85,7 @@ function TileImpl({ resource: r, status: st, settings, sslCapable, index, onEdit
   const badge = (() => {
     if (r.paused) return { text: t('tile.paused'), cls: 'text-muted border-line-strong' };
     if (offline) return { text: t('tile.offline'), cls: 'bg-bad text-white border-bad', dot: true };
+    if (notHere) return { text: t('tile.notHere'), cls: 'text-muted border-line-strong' };
     if (st?.confirming) return { text: t('tile.confirming'), cls: 'text-warn border-warn/50', dot: true };
     if (st?.state === 'online') return { text: t('tile.online'), cls: 'text-ok border-ok/40' };
     if (st?.checking) return { text: t('tile.checking'), cls: 'text-muted border-line-strong', dot: true };
@@ -163,6 +173,8 @@ function TileImpl({ resource: r, status: st, settings, sslCapable, index, onEdit
             </span>
             {st?.error && <span className="t-foot mt-[1cqmin] truncate font-mono text-muted" title={st.error}>{st.error}</span>}
           </>
+        ) : notHere ? (
+          <span className="t-sub leading-snug text-muted">{notHereText}</span>
         ) : st?.latencyMs !== undefined && !r.paused ? (
           <>
             <span className="flex items-baseline gap-[1.2cqmin]">
@@ -175,7 +187,11 @@ function TileImpl({ resource: r, status: st, settings, sslCapable, index, onEdit
               <span className="t-foot mt-[1cqmin] truncate font-mono text-warn" title={st.error}>{st.error}</span>
             ) : st.httpStatus ? (
               <span className="t-foot mt-[1cqmin] font-mono text-faint">{t('tile.httpStatus', { s: st.httpStatus })}</span>
-            ) : null}
+            ) : (
+              <span className="t-foot mt-[1cqmin] truncate font-mono text-faint" title={st.detail}>
+                {st.detail ?? schemeOf(r.url).toUpperCase()}
+              </span>
+            )}
           </>
         ) : (
           <span className="t-metric font-mono text-faint">—</span>

@@ -1,6 +1,7 @@
 import { normalizeSettings } from './defaults';
 import { uid } from './defaults';
 import { hasTls, isIntervalSec, isWebSocket, normalizeWsProtocol } from '../engine/rules';
+import { addressProblem, isWebScheme, subjectOf } from '../engine/schemes';
 import type { ExportBundle, Resource, Settings } from '../types';
 
 const CSV_COLS = ['name', 'url', 'checkSsl', 'autoRenew', 'paused', 'intervalSec', 'wsProtocol'] as const;
@@ -67,18 +68,28 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-export function normalizeUrl(input: string): string | null {
+/** Why an address cannot be used, for the editor; null when it can. */
+export function urlProblem(input: string): 'empty' | 'syntax' | 'scheme' | 'host' | 'port' | 'dnsName' | null {
   let s = input.trim();
-  if (!s) return null;
+  if (!s) return 'empty';
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
   try {
-    const u = new URL(s);
-    if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return null;
-    if (!u.hostname) return null;
-    return u.toString();
+    return addressProblem(new URL(s));
   } catch {
-    return null;
+    return 'syntax';
   }
+}
+
+export function normalizeUrl(input: string): string | null {
+  if (urlProblem(input)) return null;
+  const s = input.trim();
+  const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`);
+  // Pingrid never logs in to a database or mail server: keep passwords out of storage and exports.
+  if (!isWebScheme(u.href)) {
+    u.username = '';
+    u.password = '';
+  }
+  return u.toString();
 }
 
 function toResource(raw: Record<string, unknown>): Resource | null {
@@ -87,7 +98,7 @@ function toResource(raw: Record<string, unknown>): Resource | null {
   const ar = raw.autoRenew as unknown;
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : uid(),
-    name: String(raw.name ?? '').trim() || new URL(url).hostname,
+    name: String(raw.name ?? '').trim() || subjectOf(url),
     url,
     checkSsl: raw.checkSsl === undefined ? hasTls(url) : raw.checkSsl === true || raw.checkSsl === 'true',
     autoRenew: ar === true || ar === 'auto' || ar === 'true' ? true : ar === false || ar === 'manual' || ar === 'false' ? false : null,

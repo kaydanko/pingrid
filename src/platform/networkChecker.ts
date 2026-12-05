@@ -7,6 +7,7 @@
 import { invoke, isTauri } from './env';
 import type { CheckOutcome, SslInfo } from '../types';
 import { isWebSocket } from '../engine/rules';
+import { endpointOf, schemeInfo } from '../engine/schemes';
 
 export interface NetworkChecker {
   readonly kind: 'native' | 'web' | 'web-proxy';
@@ -17,27 +18,34 @@ export interface NetworkChecker {
   inspectTls(url: string, timeoutMs: number): Promise<SslInfo>;
 }
 
-function hostPort(url: string): { host: string; port: number } {
-  const u = new URL(url);
-  return { host: u.hostname, port: u.port ? Number(u.port) : 443 };
-}
+const hostPort = endpointOf;
 
 class NativeChecker implements NetworkChecker {
   readonly kind = 'native' as const;
   readonly sslCapable = true;
 
   async checkHttp(url: string, timeoutMs: number, wsProtocols: string[] = []): Promise<CheckOutcome> {
-    const r = await invoke<{ ok: boolean; status?: number | null; latencyMs: number; error?: string | null }>('check_http', {
-      url,
-      timeoutMs,
-      protocols: wsProtocols,
-    });
-    return { ok: r.ok, status: r.status ?? undefined, latencyMs: r.latencyMs, error: r.error ?? undefined };
+    const r = await invoke<{
+      ok: boolean;
+      status?: number | null;
+      latencyMs: number;
+      error?: string | null;
+      detail?: string | null;
+      unsupported?: string | null;
+    }>('check_http', { url, timeoutMs, protocols: wsProtocols });
+    return {
+      ok: r.ok,
+      status: r.status ?? undefined,
+      latencyMs: r.latencyMs,
+      error: r.error ?? undefined,
+      detail: r.detail ?? undefined,
+      unsupported: r.unsupported ?? undefined,
+    };
   }
 
   inspectTls(url: string, timeoutMs: number): Promise<SslInfo> {
-    const { host, port } = hostPort(url);
-    return invoke<SslInfo>('inspect_tls', { host, port, timeoutMs });
+    // Rust derives host, port and any STARTTLS step from the address.
+    return invoke<SslInfo>('inspect_tls', { url, timeoutMs });
   }
 }
 
@@ -96,6 +104,8 @@ class WebChecker implements NetworkChecker {
 
   async checkHttp(url: string, timeoutMs: number, wsProtocols: string[] = []): Promise<CheckOutcome> {
     if (isWebSocket(url)) return checkWebSocket(url, timeoutMs, wsProtocols);
+    // tcp://, ping://, smtp://...: a browser cannot open these connections.
+    if (!schemeInfo(url)?.browser) return { ok: false, latencyMs: 0, unsupported: 'app-only' };
     const t0 = performance.now();
     try {
       // Cache-buster keeps intermediaries and the SW out of the measurement.
@@ -118,7 +128,7 @@ class WebChecker implements NetworkChecker {
 /**
  * Proxy contract (see tools/pingrid-proxy.mjs):
  *   GET {base}/check?url=<url>&timeout=<ms>  -> { ok, status, latencyMs, error? }
- *   GET {base}/tls?host=<host>&port=<port>    -> SslInfo
+ *   GET {base}/tls?url=<url>[&host=&port=]     -> SslInfo (STARTTLS done by the proxy)
  */
 /** The proxy itself failed (unreachable, refused, blocked by the browser), not the checked site. */
 export class ProxyDownError extends Error {}
@@ -187,18 +197,23 @@ class ProxyChecker implements NetworkChecker {
   async checkHttp(url: string, timeoutMs: number, wsProtocols: string[] = []): Promise<CheckOutcome> {
     // The browser checks sockets itself (no CORS); the proxy only reads their certificate.
     if (isWebSocket(url)) return this.direct.checkHttp(url, timeoutMs, wsProtocols);
+    const info = schemeInfo(url);
+    if (info && !info.proxy) return { ok: false, latencyMs: 0, unsupported: 'app-only' }; // ping
     try {
       return await this.get<CheckOutcome>('check', { url, timeout: String(timeoutMs) }, timeoutMs);
     } catch (e) {
       if (!(e instanceof ProxyDownError)) throw e;
-      // A broken proxy must not mark every site as down: check directly.
+      // A broken proxy must not mark every site as down: check directly,
+      // or, for what a browser cannot check, wait for the proxy.
+      if (info && !info.browser) return { ok: false, latencyMs: 0, unsupported: 'proxy-down' };
       return this.direct.checkHttp(url, timeoutMs);
     }
   }
 
   inspectTls(url: string, timeoutMs: number): Promise<SslInfo> {
+    // host/port too, for proxies older than 0.3.0 that do not take url.
     const { host, port } = hostPort(url);
-    return this.get<SslInfo>('tls', { host, port: String(port) }, timeoutMs);
+    return this.get<SslInfo>('tls', { url, host, port: String(port) }, timeoutMs);
   }
 }
 

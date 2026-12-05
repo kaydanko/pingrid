@@ -13,7 +13,8 @@ export function Favicon({ url, name, className }: { url: string; name: string; c
   const [failed, setFailed] = useState<string | null>(null);
   let origin = '';
   try {
-    origin = new URL(url.replace(/^ws(s?):/i, 'http$1:')).origin;
+    // Only web addresses have a favicon; tcp://, smtp://... get the monogram.
+    if (/^(https?|wss?):/i.test(url)) origin = new URL(url.replace(/^ws(s?):/i, 'http$1:')).origin;
   } catch {
     /* invalid url: monogram */
   }

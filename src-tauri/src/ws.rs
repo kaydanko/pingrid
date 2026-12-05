@@ -222,6 +222,8 @@ pub async fn check_ws(url: &str, limit: Duration, offered: &[String]) -> HttpChe
         latency_ms,
         error: Some(error),
         final_url: None,
+        detail: None,
+        unsupported: None,
     };
     let parsed = match reqwest::Url::parse(url) {
         Ok(u) => u,
@@ -238,6 +240,8 @@ pub async fn check_ws(url: &str, limit: Duration, offered: &[String]) -> HttpChe
             latency_ms: took.as_millis() as u64,
             error: None,
             final_url: Some(url.to_owned()),
+            detail: None,
+            unsupported: None,
         },
         Ok((Answer::Refused { status, reason }, took)) => failed(
             Some(status),

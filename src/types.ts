@@ -51,6 +51,10 @@ export interface ResourceStatus {
   latencyMs?: number;
   httpStatus?: number;
   error?: string;
+  /** See CheckOutcome.detail. */
+  detail?: string;
+  /** See CheckOutcome.unsupported; set while the check cannot run here. */
+  unsupported?: string;
   lastCheck?: number;
   /** Timestamp of the first failed check of the current outage. */
   downSince?: number;
@@ -115,6 +119,13 @@ export interface CheckOutcome {
   status?: number;
   latencyMs: number;
   error?: string;
+  /** Non-HTTP checks: what the service said (SSH banner, server version, DNS answer...). */
+  detail?: string;
+  /**
+   * The check cannot run here, which is not a failure: 'app-only' (browser
+   * without a proxy), 'proxy-down', or the device's reason (ping not allowed).
+   */
+  unsupported?: string;
 }
 
 export interface ExportBundle {

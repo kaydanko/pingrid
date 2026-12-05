@@ -25,7 +25,7 @@ export function formatAlert(a: Alert, lang: Lang): { title: string; body: string
   const t = makeT(lang);
   const p = {
     name: a.resource.name,
-    url: a.resource.url.replace(/^(https?|wss?):\/\//, '').replace(/\/$/, ''),
+    url: a.resource.url.replace(/^(https?):\/\//, '').replace(/\/$/, ''),
     error: a.error ?? '',
     d: formatDuration(lang, a.downtimeMs ?? 0),
     days: daysWord(lang, Math.max(0, Math.floor(a.daysLeft ?? a.threshold ?? 0))),

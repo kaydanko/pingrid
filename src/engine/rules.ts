@@ -30,9 +30,8 @@ export function effectiveAutoRenew(r: Resource, ssl?: SslInfo): { auto: boolean;
   return { auto: isAutoIssuer(ssl), inferred: true };
 }
 
-/** https:// and wss:// carry a certificate worth watching. */
-export const hasTls = (url: string) => /^(https|wss):\/\//i.test(url);
-export const isWebSocket = (url: string) => /^wss?:\/\//i.test(url);
+import { hasTls } from './schemes';
+export { hasTls, isWebSocket } from './schemes';
 
 /** RFC 7230 token: what a Sec-WebSocket-Protocol value may contain. */
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;

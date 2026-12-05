@@ -70,7 +70,14 @@ describe('WebSocket addresses', () => {
     const { normalizeUrl } = await import('./importExport');
     expect(normalizeUrl('wss://91.201.188.173.sslip.io:443/v2/ws')).toBe('wss://91.201.188.173.sslip.io/v2/ws');
     expect(normalizeUrl('ws://10.0.0.5:8080/socket')).toBe('ws://10.0.0.5:8080/socket');
-    expect(normalizeUrl('ftp://example.com')).toBeNull();
+    expect(normalizeUrl('gopher://example.com')).toBeNull();
+    expect(normalizeUrl('ssh://deploy:secret@git.example.com')).toBe('ssh://git.example.com');
+    expect(normalizeUrl('tcp://db.local')).toBeNull(); // tcp:// needs a port
+    expect(normalizeUrl('dns://1.1.1.1/example.com?type=MX')).toBe('dns://1.1.1.1/example.com?type=MX');
+    const { urlProblem } = await import('./importExport');
+    expect(urlProblem('')).toBe('empty');
+    expect(urlProblem('tls://host')).toBe('port');
+    expect(urlProblem('ftp://files.example.com')).toBeNull();
     expect(normalizeUrl('example.com')).toBe('https://example.com/');
   });
 

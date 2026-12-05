@@ -2,17 +2,17 @@
 
 **Local-first uptime & SSL wallboard.** Part of the Syntrope family: single-purpose tools, no accounts, no cloud, no telemetry.
 
-Pingrid checks your sites and APIs, reads their TLS certificates directly, and fills any screen with an equal-tile status board, from an Android phone in portrait to a 4K monitor on the wall. It alerts you via OS notifications, Telegram, or a webhook when something goes down, comes back, or a certificate is about to expire.
+Pingrid checks your sites and APIs, and also mail servers, databases, SSH, MQTT brokers, DNS, NTP and ping targets. It reads TLS certificates directly (mail and database certificates too), and fills any screen with an equal-tile status board, from an Android phone in portrait to a 4K monitor on the wall. It alerts you via OS notifications, Telegram, or a webhook when something goes down, comes back, or a certificate is about to expire.
 
 **Try it in your browser: [pingrid.syntrope.app](https://pingrid.syntrope.app).** Nothing to install, no account: your list and settings stay in that browser. The browser version sees whether a site answers; the [native apps](#download) also read certificates and keep checking while the window is hidden.
 
 One codebase, three targets:
 
-| Target | Shell | Storage | HTTP / WebSocket check | Certificates |
-|---|---|---|---|---|
-| macOS / Windows / Linux | Tauri v2 | SQLite (`tauri-plugin-sql`) | Rust `reqwest` / handshake over `tokio-rustls` | Rust `rustls` handshake + `x509-parser` |
-| Android | Tauri v2 | SQLite | Rust `reqwest` | Rust `rustls` |
-| Browser / PWA | none | IndexedDB (localStorage fallback) | `fetch` (no-cors) / `WebSocket` | via optional proxy |
+| Target | Shell | Storage | HTTP / WebSocket check | Other protocols | Certificates |
+|---|---|---|---|---|---|
+| macOS / Windows / Linux | Tauri v2 | SQLite (`tauri-plugin-sql`) | Rust `reqwest` / handshake over `tokio-rustls` | Rust, `tokio` sockets | Rust `rustls` handshake + `x509-parser` |
+| Android | Tauri v2 | SQLite | Rust `reqwest` | Rust | Rust `rustls` |
+| Browser / PWA | none | IndexedDB (localStorage fallback) | `fetch` (no-cors) / `WebSocket` | via optional proxy, no ping | via optional proxy |
 
 ---
 
@@ -121,7 +121,7 @@ For Google Play or public downloads, create your own release keystore and keep i
 ## Using it
 
 1. Start the app. The board is empty, with **+ Add resource** and **Load demo resources**.
-2. Add a URL. On `https://` addresses Pingrid reads the certificate as soon as you leave the field and suggests **Auto** or **Manual** renewal from the issuer (Let's Encrypt, ZeroSSL, Google Trust Services, Amazon → Auto).
+2. Add an address: a web URL, or any [supported scheme](#what-can-be-checked) such as `ssh://host` or `dns://example.com`. A bare `example.com` becomes `https://example.com`. On addresses with a certificate Pingrid reads it as soon as you leave the field and suggests **Auto** or **Manual** renewal from the issuer (Let's Encrypt, ZeroSSL, Google Trust Services, Amazon → Auto).
 3. Click any tile to edit it: give it its own check interval (the value marked with a dot is the default from Settings; choosing it makes the resource follow the default again), pause it, or delete it. Hover a tile for **Check now**. A tile with its own interval shows it next to the last-check time.
 4. **Settings** (gear icon): default check interval (30 s, 1, 2 or 5 min, or any custom value from 10 s), timeout, language, theme, alert channels, SSL thresholds, import/export.
 
@@ -151,6 +151,7 @@ Only `https://send.monobank.ua/jar/…` and `https://(www.)patreon.com/…` (inc
 | Pulsing crimson, `OFFLINE`, live `Down for` counter | Two consecutive failed checks |
 | Crimson edge, `SSL EXPIRED` | Certificate past `notAfter` |
 | Dimmed, `PAUSED` | Checks paused |
+| Grey, `NOT HERE` | This build cannot run the check: a non-web address in the browser without the proxy, ping in the browser, or ping on a system that forbids it. No alerts. |
 
 The renewal badge shows **Auto** or **Manual**. A dashed border means Pingrid inferred it from the issuer and you have not set it yourself.
 
@@ -168,6 +169,7 @@ The renewal badge shows **Auto** or **Manual**. A dashed border means Pingrid in
 
 - **Polling:** each resource is checked on its own interval if it has one (30 s, 1, 2 or 5 min, or a custom value from 10 s to 24 h, set in the resource editor), otherwise on the default from Settings → General (1 min out of the box). The scheduler arms one timer for the earliest due check and sleeps until then; due resources run oldest first, at most 6 in parallel. New or edited resources are checked right away. A check is a `GET` that follows redirects. Latency is time to response headers on a fresh connection (DNS + TCP + TLS included). HTTP status below 400 means online.
 - **WebSocket endpoints** (`ws://`, `wss://`): the check opens the socket, completes the handshake and closes it with code 1000. Online means `101 Switching Protocols` with a valid `Sec-WebSocket-Accept`; any other answer (for example `400`, `426` or a page served with `200`) means the socket is not working. Latency is time to the `101`. Servers that only accept a named subprotocol answer `426` without one: put it in the resource's **Subprotocol** field (several separated by commas); it is sent as `Sec-WebSocket-Protocol`, and the server must pick one of them. When a server explains a refusal in a short text body, the tile shows that text. For `wss://` the certificate must be valid, and it is watched like an `https://` one. The browser version uses the browser's own `WebSocket`: it sees whether the socket opens but not why it failed, and it skips the proxy for this check.
+- **Other protocols:** see [What can be checked](#what-can-be-checked). The tile shows what the server said (an SSH banner, `MySQL 8.4.3`, `stratum 2`, a resolved address) where an HTTP status would be.
 - **Anti-flapping:** a failed check does not alert. Pingrid retries after **15 s**; only a second consecutive failure marks the resource `OFFLINE` and fires the alert. The outage start time is the first failure.
 - **State transitions:** `ONLINE → OFFLINE` sends an alert. `OFFLINE → ONLINE` sends a recovery alert with the total downtime. Downtime survives app restarts.
 - **SSL schedule:** certificates are re-read every 6 h, every 30 min inside the last 7 days (to catch renewals), and 10 min after an error. Threshold rules run on every check, plus a timer set for the exact `notAfter` moment.
@@ -177,6 +179,34 @@ The renewal badge shows **Auto** or **Manual**. A dashed border means Pingrid in
   - **at the moment of expiry** a critical alert fires;
   - a newer certificate on a resource you were warned about sends a "certificate renewed" message and resets the thresholds.
 - **Auto-renewal resources:** warnings at or above the urgent limit (default 5 days) are skipped. Below 5 days you get one urgent "auto-renewal failed?" alert, because ACME clients renew around 30 days before expiry.
+
+### What can be checked
+
+A service counts as up when it answers in its own protocol, not when its port merely accepts a connection. Pingrid never logs in: a server that asks for a password has answered, so it is up. Latency is the time to that answer, from DNS through the greeting.
+
+| Address | Up when | Default port | Certificate |
+|---|---|---|---|
+| `https://`, `http://` | HTTP status below 400 | 443 / 80 | `https` |
+| `wss://`, `ws://` | `101 Switching Protocols` | 443 / 80 | `wss` |
+| `tcp://host:port` | the port accepts a connection | none, required | no |
+| `tls://host:port` | a TLS handshake with a valid certificate | none, required | yes |
+| `ping://host` | an ICMP echo reply (3 tries, 1 s apart); latency is the round trip | | no |
+| `dns://name` or `dns://server/name?type=A` | the name resolves; with `&expect=value`, one answer equals it | 53 | no |
+| `ntp://host` | an SNTP answer from a synchronised server (stratum 1–15) | 123 (UDP) | no |
+| `ssh://host` | an `SSH-` banner | 22 | no |
+| `smtp://`, `smtps://` | greeting `220` | 25 / 465 | STARTTLS / yes |
+| `imap://`, `imaps://` | `* OK` or `* PREAUTH` | 143 / 993 | STARTTLS / yes |
+| `pop3://`, `pop3s://` | `+OK` | 110 / 995 | STARTTLS / yes |
+| `ftp://`, `ftps://` | greeting `220` | 21 / 990 | `AUTH TLS` / yes |
+| `redis://`, `rediss://` | `PING` gets `+PONG` or a password request; `LOADING`, `MASTERDOWN` and `BUSY` mean down | 6379 / 6380 | no / yes |
+| `postgres://` (`postgresql://`) | an answer to `SSLRequest` | 5432 | if the server offers TLS |
+| `mysql://` | a v10 handshake, or a refusal other than "too many connections" | 3306 | if the server offers TLS |
+| `mqtt://`, `mqtts://` | a `CONNACK`; "server unavailable" (3) means down | 1883 / 8883 | no / yes |
+
+- **DNS:** `dns://example.com` asks the device's own resolver, as every other app does. `dns://1.1.1.1/example.com` asks that server (an IP address, optional `:port`). `type` is `A` (default), `AAAA`, `CNAME`, `MX`, `NS` or `TXT`. `expect` compares names without case or the trailing dot and addresses by value; for MX it may be just the mail host. `NXDOMAIN`, `SERVFAIL` and an answer without that record type count as down. Types other than A and AAAA without a named server need the system's DNS server to be readable (`/etc/resolv.conf`, Windows adapter settings); on Android, name one.
+- **Ping** needs no admin rights. macOS and Android always allow it; Windows uses the IP Helper API. Linux allows it only for groups in `net.ipv4.ping_group_range`: systemd sets that open, Debian 12 and a bare kernel do not. Where ping is forbidden the tile says so instead of reporting the host down; `sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"` allows it.
+- **Certificates** on STARTTLS addresses are read after the upgrade (`STARTTLS`, `STLS`, `AUTH TLS`, PostgreSQL `SSLRequest`, MySQL `CLIENT_SSL`) and get the same expiry alerts as `https`. A server that does not offer TLS there is reported as a certificate error, while its status check still passes.
+- **In the browser** only web addresses can be checked. Everything else needs the [proxy](#browser-mode-and-the-optional-proxy), which handles all of the above except ping. Without it these tiles stay grey with `NOT HERE`.
 
 ### Delivery channels
 
@@ -236,8 +266,9 @@ The proxy keeps other websites out in two ways. `/check` and `/tls` answer only 
 Proxy contract (if you want to write your own):
 
 ```
-GET /check?url=<url>&timeout=<ms>  → { ok, status, latencyMs, error? }
-GET /tls?host=<host>&port=<port>   → { notBefore, notAfter, issuer, issuerOrg, subject, sans, chainValid, validationError, protocol }
+GET /check?url=<url>&timeout=<ms>  → { ok, status?, latencyMs, error?, detail? }
+GET /tls?url=<url>&timeout=<ms>    → { notBefore, notAfter, issuer, issuerOrg, subject, sans, chainValid, validationError, protocol }
+GET /tls?host=<host>&port=<port>   → the same, for Pingrid 0.2 and older (direct TLS only)
 ```
 
 The native apps never need the proxy.

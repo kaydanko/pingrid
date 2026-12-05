@@ -260,6 +260,22 @@ class Monitor {
     const now = Date.now();
     const st = getState().statuses[r.id];
     if (!st) return;
+    if (o.unsupported) {
+      // Cannot be checked here (browser, ping not allowed): neither up nor down, no alerts.
+      this.clearConfirm(r.id);
+      actions.patchStatus(r.id, {
+        state: 'unknown',
+        confirming: false,
+        downSince: undefined,
+        unsupported: o.unsupported,
+        error: undefined,
+        detail: undefined,
+        latencyMs: undefined,
+        httpStatus: undefined,
+        lastCheck: now,
+      });
+      return;
+    }
     const history = [...st.history, o.ok ? o.latencyMs : -1].slice(-HISTORY_LEN);
 
     if (o.ok) {
@@ -273,6 +289,8 @@ class Monitor {
         downSince: undefined,
         latencyMs: o.latencyMs,
         httpStatus: o.status,
+        detail: o.detail,
+        unsupported: undefined,
         error: undefined,
         lastCheck: now,
         history,
@@ -281,7 +299,7 @@ class Monitor {
     }
 
     const step = onFailure(st, isRetry);
-    const base = { httpStatus: o.status, error: o.error, lastCheck: now, history, latencyMs: undefined };
+    const base = { httpStatus: o.status, error: o.error, detail: undefined, unsupported: undefined, lastCheck: now, history, latencyMs: undefined };
     if (step === 'confirm') {
       actions.patchStatus(r.id, { ...base, confirming: true, downSince: now });
       this.clearConfirm(r.id);
