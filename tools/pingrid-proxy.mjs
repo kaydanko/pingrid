@@ -214,25 +214,55 @@ class Reader {
   }
 }
 
-function connectPlain(host, port) {
+/** Everything one request opens, closed together when it ends or times out, even if it opens late. */
+function scope() {
+  const closers = new Set();
+  let ended = false;
+  return {
+    track(close) {
+      if (ended) close();
+      else closers.add(close);
+    },
+    end() {
+      ended = true;
+      for (const close of closers) {
+        try {
+          close();
+        } catch {}
+      }
+      closers.clear();
+    },
+  };
+}
+
+function withTimeout(promise, ms) {
+  let timer;
+  return Promise.race([promise, new Promise((_, rej) => (timer = setTimeout(() => rej(new Error('timeout')), ms)))]).finally(() =>
+    clearTimeout(timer),
+  );
+}
+
+function connectPlain(host, port, track) {
   return new Promise((resolve, reject) => {
     const s = net.connect({ host, port });
+    track(() => s.destroy());
     s.setNoDelay(true);
     s.once('connect', () => resolve(s));
     s.once('error', (e) => reject(new Error(`connect failed: ${e.message}`)));
   });
 }
 
-function upgradeTls(host, socket, strict) {
+function upgradeTls(host, socket, strict, track) {
   return new Promise((resolve, reject) => {
     const s = tls.connect({ socket, servername: net.isIP(host) ? undefined : host, rejectUnauthorized: strict }, () => resolve(s));
+    track(() => s.destroy());
     s.once('error', (e) => reject(new Error(`TLS: ${e.message}`)));
   });
 }
 
-async function connect(host, port, implicitTls) {
-  const s = await connectPlain(host, port);
-  return implicitTls ? upgradeTls(host, s, true) : s;
+async function connect(host, port, implicitTls, track) {
+  const s = await connectPlain(host, port, track);
+  return implicitTls ? upgradeTls(host, s, true, track) : s;
 }
 
 const PG_SSL_REQUEST = Buffer.from([0, 0, 0, 8, 0x04, 0xd2, 0x16, 0x2f]);
@@ -345,13 +375,14 @@ function sameAnswer(value, want) {
 }
 
 /** dns://example.com (system resolver) or dns://1.1.1.1/example.com?type=MX&expect=... */
-async function dnsProbe(u) {
+async function dnsProbe(u, track) {
   const path = decodeURIComponent(u.pathname.replace(/^\/+|\/+$/g, ''));
   const server = path ? u.hostname.replace(/^\[|\]$/g, '') : '';
   const name = path || u.hostname;
   const type = (u.searchParams.get('type') || 'A').toUpperCase();
   const expect = u.searchParams.get('expect');
   const r = new Resolver({ timeout: 5000, tries: 1 });
+  track(() => r.cancel());
   if (server) r.setServers([u.port ? `${net.isIPv6(server) ? `[${server}]` : server}:${u.port}` : server]);
   const raw = await r.resolve(name, type);
   const values = raw.map((v) =>
@@ -364,10 +395,11 @@ async function dnsProbe(u) {
   return tidy(`${type} ${values.slice(0, 3).join(', ')}`);
 }
 
-function ntpProbe(u) {
+function ntpProbe(u, track) {
   const { host, port } = endpoint(u, 'ntp');
   return new Promise((resolve, reject) => {
     const sock = dgram.createSocket(net.isIPv6(host) ? 'udp6' : 'udp4');
+    track(() => sock.close());
     const req = Buffer.alloc(48);
     req[0] = 0x23;
     randomBytes(8).copy(req, 40);
@@ -392,27 +424,22 @@ function ntpProbe(u) {
 
 async function probe(u, scheme, timeoutMs) {
   const t0 = performance.now();
-  let sock;
-  let timer;
+  const sc = scope();
   try {
     const work = (async () => {
-      if (scheme === 'dns') return dnsProbe(u);
-      if (scheme === 'ntp') return ntpProbe(u);
+      if (scheme === 'dns') return dnsProbe(u, sc.track);
+      if (scheme === 'ntp') return ntpProbe(u, sc.track);
       if (!(scheme in PORTS)) throw new Error(`unsupported scheme ${scheme}://`);
       const { host, port } = endpoint(u, scheme);
-      sock = await connect(host, port, IMPLICIT_TLS.has(scheme));
+      const sock = await connect(host, port, IMPLICIT_TLS.has(scheme), sc.track);
       return greet(scheme, new Reader(sock));
     })();
-    const detail = await Promise.race([
-      work,
-      new Promise((_, rej) => (timer = setTimeout(() => rej(new Error('timeout')), timeoutMs))),
-    ]);
+    const detail = await withTimeout(work, timeoutMs);
     return { ok: true, latencyMs: Math.round(performance.now() - t0), ...(detail ? { detail } : {}) };
   } catch (e) {
     return { ok: false, latencyMs: Math.round(performance.now() - t0), error: e instanceof Error ? e.message : String(e) };
   } finally {
-    clearTimeout(timer);
-    sock?.destroy();
+    sc.end();
   }
 }
 
@@ -479,14 +506,14 @@ async function startTls(scheme, r) {
 }
 
 /** Opens a socket ready for the TLS handshake, upgrading first where the protocol needs it. */
-async function tlsSocketFor(urlStr) {
+async function tlsSocketFor(urlStr, track) {
   const u = new URL(urlStr);
   const scheme = u.protocol.slice(0, -1);
   const port = u.port ? Number(u.port) : scheme === 'https' || scheme === 'wss' ? 443 : PORTS[scheme];
   const host = u.hostname.replace(/^\[|\]$/g, '');
   if (!port) throw new Error(`${scheme}:// needs a port`);
   if (!IMPLICIT_TLS.has(scheme) && !STARTTLS.has(scheme)) throw new Error(`${scheme}:// has no certificate`);
-  const sock = await connectPlain(host, port);
+  const sock = await connectPlain(host, port, track);
   if (STARTTLS.has(scheme)) {
     const r = new Reader(sock);
     await startTls(scheme, r);
@@ -519,23 +546,12 @@ http
       if (u.pathname === '/tls') {
         const target = u.searchParams.get('url');
         if (target) {
-          let timer;
-          let timedOut = false;
-          const opening = tlsSocketFor(target);
-          // If the timeout wins, close the socket once it does open.
-          opening.then(
-            (o) => timedOut && o.sock.destroy(),
-            () => {},
-          );
-          const ready = Promise.race([
-            opening,
-            new Promise((_, rej) => (timer = setTimeout(() => ((timedOut = true), rej(new Error('timeout'))), timeout))),
-          ]).finally(() => clearTimeout(timer));
-          const { host, port, sock } = await ready;
+          const sc = scope();
           try {
+            const { host, port, sock } = await withTimeout(tlsSocketFor(target, sc.track), timeout);
             return json(res, 200, await inspectTls(host, port, timeout, sock), origin);
           } finally {
-            sock.destroy();
+            sc.end(); // also on a failed upgrade or a timeout, and for a socket that opens later
           }
         }
         const host = u.searchParams.get('host');
