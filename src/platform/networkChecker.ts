@@ -6,6 +6,7 @@
  */
 import { invoke, isTauri } from './env';
 import type { CheckOutcome, SslInfo } from '../types';
+import { isWebSocket } from '../engine/rules';
 
 export interface NetworkChecker {
   readonly kind: 'native' | 'web' | 'web-proxy';
@@ -53,12 +54,46 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/**
+ * Browser WebSocket check: up once the handshake completes (`open`), then the
+ * socket is closed. WebSockets are not subject to CORS, so this sees the real
+ * outcome, though the browser does not say why a connection failed.
+ */
+function checkWebSocket(url: string, timeoutMs: number): Promise<CheckOutcome> {
+  const t0 = performance.now();
+  const ms = () => Math.round(performance.now() - t0);
+  return new Promise((resolve) => {
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      // Bad URL, or ws:// from an https:// page (mixed content).
+      resolve({ ok: false, latencyMs: 0, error: errText(e) });
+      return;
+    }
+    let done = false;
+    const finish = (out: CheckOutcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      ws.onopen = ws.onerror = ws.onclose = null;
+      if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) ws.close(1000);
+      resolve(out);
+    };
+    const timer = setTimeout(() => finish({ ok: false, latencyMs: ms(), error: 'timeout' }), timeoutMs);
+    ws.onopen = () => finish({ ok: true, status: 101, latencyMs: ms() });
+    ws.onerror = () => finish({ ok: false, latencyMs: ms(), error: 'WebSocket connection failed' });
+    ws.onclose = (e) => finish({ ok: false, latencyMs: ms(), error: `WebSocket closed (${e.code})` });
+  });
+}
+
 /** Browser-only fallback. An opaque no-cors response still proves the host answered. */
 class WebChecker implements NetworkChecker {
   readonly kind = 'web' as const;
   readonly sslCapable = false;
 
   async checkHttp(url: string, timeoutMs: number): Promise<CheckOutcome> {
+    if (isWebSocket(url)) return checkWebSocket(url, timeoutMs);
     const t0 = performance.now();
     try {
       // Cache-buster keeps intermediaries and the SW out of the measurement.
@@ -148,6 +183,8 @@ class ProxyChecker implements NetworkChecker {
   }
 
   async checkHttp(url: string, timeoutMs: number): Promise<CheckOutcome> {
+    // The browser checks sockets itself (no CORS); the proxy only reads their certificate.
+    if (isWebSocket(url)) return this.direct.checkHttp(url, timeoutMs);
     try {
       return await this.get<CheckOutcome>('check', { url, timeout: String(timeoutMs) }, timeoutMs);
     } catch (e) {

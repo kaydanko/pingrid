@@ -39,6 +39,58 @@ function make() {
   return { checker, statuses };
 }
 
+class FakeSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static next: 'open' | 'error' = 'open';
+  static opened: string[] = [];
+  readyState = 0;
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: ((e: { code: number }) => void) | null = null;
+  closed = false;
+  constructor(url: string) {
+    FakeSocket.opened.push(url);
+    const outcome = FakeSocket.next;
+    queueMicrotask(() => {
+      if (outcome === 'open') {
+        this.readyState = 1;
+        this.onopen?.();
+      } else {
+        this.readyState = 3;
+        this.onerror?.();
+      }
+    });
+  }
+  close() {
+    this.closed = true;
+    this.readyState = 3;
+  }
+}
+
+describe('WebSocket checks in the browser', () => {
+  beforeEach(() => {
+    FakeSocket.opened = [];
+    vi.stubGlobal('WebSocket', FakeSocket);
+  });
+
+  it('is up when the handshake completes, and goes past the proxy', async () => {
+    onProxy = () => json(200, { ok: false, error: 'should not be asked' });
+    FakeSocket.next = 'open';
+    const { checker } = make();
+    expect(await checker.checkHttp('wss://ws.example/v2/ws', 5000)).toMatchObject({ ok: true, status: 101 });
+    expect(proxyCalls).toBe(0);
+    expect(siteCalls).toBe(0);
+    expect(FakeSocket.opened).toEqual(['wss://ws.example/v2/ws']);
+  });
+
+  it('is down when the socket cannot connect', async () => {
+    FakeSocket.next = 'error';
+    const checker = createChecker('');
+    expect(await checker.checkHttp('wss://ws.example/v2/ws', 5000)).toMatchObject({ ok: false });
+  });
+});
+
 describe('proxy checker', () => {
   it('reports the site as up when the proxy says so', async () => {
     onProxy = () => json(200, { ok: true, status: 200, latencyMs: 42 });

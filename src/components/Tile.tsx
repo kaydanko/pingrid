@@ -22,7 +22,9 @@ function prettyUrl(url: string) {
   try {
     const u = new URL(url);
     const path = u.pathname === '/' ? '' : u.pathname;
-    return `${u.host}${path}${u.search}`;
+    // Sockets keep their scheme, so the tile says what kind of check it is.
+    const scheme = u.protocol === 'ws:' || u.protocol === 'wss:' ? u.protocol + '//' : '';
+    return `${scheme}${u.host}${path}${u.search}`;
   } catch {
     return url;
   }

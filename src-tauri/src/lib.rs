@@ -2,6 +2,7 @@ mod awake;
 mod checker;
 mod legacy;
 mod tls;
+mod ws;
 
 use tauri_plugin_sql::{Migration, MigrationKind};
 

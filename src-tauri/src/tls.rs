@@ -36,7 +36,7 @@ pub struct SslInfo {
     pub protocol: Option<String>,
 }
 
-fn provider() -> Arc<CryptoProvider> {
+pub(crate) fn provider() -> Arc<CryptoProvider> {
     static P: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     P.get_or_init(|| Arc::new(ring::default_provider())).clone()
 }

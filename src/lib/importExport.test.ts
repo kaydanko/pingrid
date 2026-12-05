@@ -64,3 +64,18 @@ describe('import/export', () => {
     expect(new Set(merged.map((x) => x.id)).size).toBe(2);
   });
 });
+
+describe('WebSocket addresses', () => {
+  it('accepts ws:// and wss://, keeps other schemes out', async () => {
+    const { normalizeUrl } = await import('./importExport');
+    expect(normalizeUrl('wss://91.201.188.173.sslip.io:443/v2/ws')).toBe('wss://91.201.188.173.sslip.io/v2/ws');
+    expect(normalizeUrl('ws://10.0.0.5:8080/socket')).toBe('ws://10.0.0.5:8080/socket');
+    expect(normalizeUrl('ftp://example.com')).toBeNull();
+    expect(normalizeUrl('example.com')).toBe('https://example.com/');
+  });
+
+  it('watches the certificate of an imported wss:// resource by default', () => {
+    const { resources } = parseImport('x.json', JSON.stringify({ resources: [{ url: 'wss://a.example/ws' }, { url: 'ws://b.example/ws' }] }));
+    expect(resources.map((r) => r.checkSsl)).toEqual([true, false]);
+  });
+});

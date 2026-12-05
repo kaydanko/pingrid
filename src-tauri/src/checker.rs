@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-const USER_AGENT: &str = concat!("Pingrid/", env!("CARGO_PKG_VERSION"), " (uptime monitor; +https://syntrope.app)");
+pub(crate) const USER_AGENT: &str = concat!("Pingrid/", env!("CARGO_PKG_VERSION"), " (uptime monitor; +https://syntrope.app)");
 
 /// Client used for health checks: no idle pooling, so every check pays the
 /// real DNS + TCP + TLS cost and the reported latency is honest.
@@ -97,11 +97,15 @@ fn log_check(url: &str, result: &Result<reqwest::Response, reqwest::Error>, late
     eprintln!("[pingrid] check {now} {url} {outcome} {latency_ms}ms");
 }
 
-/// GET the URL and measure time-to-response-headers.
+/// GET the URL and measure time-to-response-headers (ws:// and wss:// go
+/// through the WebSocket handshake instead, see `ws.rs`).
 /// `ok` is true for any status below 400 (redirects are followed).
 #[tauri::command]
 pub async fn check_http(url: String, timeout_ms: Option<u64>) -> HttpCheck {
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(10_000).clamp(1_000, 60_000));
+    if crate::ws::is_ws(&url) {
+        return crate::ws::check_ws(&url, timeout).await;
+    }
     let started = Instant::now();
     let result = check_client()
         .get(&url)

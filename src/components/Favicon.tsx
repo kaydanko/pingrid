@@ -13,7 +13,7 @@ export function Favicon({ url, name, className }: { url: string; name: string; c
   const [failed, setFailed] = useState<string | null>(null);
   let origin = '';
   try {
-    origin = new URL(url).origin;
+    origin = new URL(url.replace(/^ws(s?):/i, 'http$1:')).origin;
   } catch {
     /* invalid url: monogram */
   }

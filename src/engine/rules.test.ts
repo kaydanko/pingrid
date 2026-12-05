@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeGrid, CONFIRM_RETRY_MS, DAY, dueAt, effectiveInterval, evaluateSsl, isAutoIssuer, isDue, onFailure } from './rules';
+import { computeGrid, CONFIRM_RETRY_MS, DAY, dueAt, effectiveInterval, evaluateSsl, hasTls, isAutoIssuer, isWebSocket, isDue, onFailure } from './rules';
 import type { SslInfo } from '../types';
 
 const settings = { sslThresholds: [30, 14, 7, 3, 1], suppressEarlyForAuto: true, autoRenewUrgentDays: 5 };
@@ -143,5 +143,12 @@ describe('computeGrid', () => {
     const g = computeGrid(8, 360, 700, o);
     expect(g.cols).toBe(1);
     expect(g.scroll).toBe(true);
+  });
+});
+
+describe('schemes', () => {
+  it('knows which addresses carry a certificate and which are sockets', () => {
+    expect(['https://a', 'wss://a', 'http://a', 'ws://a'].map(hasTls)).toEqual([true, true, false, false]);
+    expect(['wss://a', 'WS://a', 'https://a'].map(isWebSocket)).toEqual([true, true, false]);
   });
 });

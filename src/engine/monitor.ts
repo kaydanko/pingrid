@@ -13,7 +13,7 @@ import { actions, getState, setState, subscribe } from '../lib/store';
 import { HISTORY_LEN } from '../lib/defaults';
 import { createChecker, type NetworkChecker, type ProxyStatus } from '../platform/networkChecker';
 import { dispatch } from '../platform/notifier';
-import { CONFIRM_RETRY_MS, DAY, daysLeft, dueAt, effectiveAutoRenew, evaluateSsl, isDue, isHttps, onFailure } from './rules';
+import { CONFIRM_RETRY_MS, DAY, daysLeft, dueAt, effectiveAutoRenew, evaluateSsl, isDue, hasTls, onFailure } from './rules';
 import type { Alert, AlertKind, CheckOutcome, Resource, ResourceStatus, Severity, SslInfo } from '../types';
 
 const SSL_REFRESH_MS = 6 * 3_600_000;
@@ -248,7 +248,7 @@ class Monitor {
   }
 
   private sslDue(r: Resource, st: ResourceStatus | undefined, force: boolean): boolean {
-    if (!r.checkSsl || !isHttps(r.url) || !this.checker.sslCapable) return false;
+    if (!r.checkSsl || !hasTls(r.url) || !this.checker.sslCapable) return false;
     if (force || !st?.sslCheckedAt) return true;
     const age = Date.now() - st.sslCheckedAt;
     if (st.sslError) return age > SSL_RETRY_ERROR_MS;

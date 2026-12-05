@@ -5,7 +5,7 @@ import { actions, useApp } from '../lib/store';
 import { normalizeUrl } from '../lib/importExport';
 import { uid } from '../lib/defaults';
 import { monitor } from '../engine/monitor';
-import { daysLeft, isAutoIssuer, isHttps, isIntervalSec, issuerLabel } from '../engine/rules';
+import { daysLeft, isAutoIssuer, hasTls, isIntervalSec, issuerLabel } from '../engine/rules';
 import { IntervalPicker } from './IntervalPicker';
 import { useLang, useT } from '../hooks/useT';
 import { daysWord, formatDate, formatInterval } from '../i18n';
@@ -53,7 +53,7 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
 
   const normalized = normalizeUrl(url);
   const sameUrl = !!existing && normalized === (normalizeUrl(existing.url) ?? existing.url);
-  const https = normalized ? isHttps(normalized) : url.trim().toLowerCase().startsWith('https') || !url.includes('://');
+  const https = normalized ? hasTls(normalized) : /^(https|wss)/i.test(url.trim()) || !url.includes('://');
   const ssl = probe.ssl ?? (sameUrl ? knownSsl : undefined);
   const suggestedAuto = ssl ? isAutoIssuer(ssl) : null;
 
@@ -76,7 +76,7 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
     const patch: Omit<Resource, 'id' | 'createdAt'> = {
       name: name.trim() || new URL(normalized).hostname,
       url: normalized,
-      checkSsl: checkSsl && isHttps(normalized),
+      checkSsl: checkSsl && hasTls(normalized),
       autoRenew: renew === 'detect' ? null : renew === 'auto',
       intervalSec: interval,
       paused,
@@ -157,7 +157,7 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
                 setName(host.charAt(0).toUpperCase() + host.slice(1));
               }
               // Read the certificate right away so the Auto/Manual hint is ready.
-              if (normalized && isHttps(normalized) && monitor.sslCapable && !probe.ssl && !probe.busy && !sameUrl) {
+              if (normalized && hasTls(normalized) && monitor.sslCapable && !probe.ssl && !probe.busy && !sameUrl) {
                 void runProbe();
               }
             }}

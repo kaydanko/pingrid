@@ -1,6 +1,6 @@
 import { normalizeSettings } from './defaults';
 import { uid } from './defaults';
-import { isIntervalSec } from '../engine/rules';
+import { hasTls, isIntervalSec } from '../engine/rules';
 import type { ExportBundle, Resource, Settings } from '../types';
 
 const CSV_COLS = ['name', 'url', 'checkSsl', 'autoRenew', 'paused', 'intervalSec'] as const;
@@ -72,7 +72,7 @@ export function normalizeUrl(input: string): string | null {
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `https://${s}`;
   try {
     const u = new URL(s);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return null;
     if (!u.hostname) return null;
     return u.toString();
   } catch {
@@ -88,7 +88,7 @@ function toResource(raw: Record<string, unknown>): Resource | null {
     id: typeof raw.id === 'string' && raw.id ? raw.id : uid(),
     name: String(raw.name ?? '').trim() || new URL(url).hostname,
     url,
-    checkSsl: raw.checkSsl === undefined ? url.startsWith('https:') : raw.checkSsl === true || raw.checkSsl === 'true',
+    checkSsl: raw.checkSsl === undefined ? hasTls(url) : raw.checkSsl === true || raw.checkSsl === 'true',
     autoRenew: ar === true || ar === 'auto' || ar === 'true' ? true : ar === false || ar === 'manual' || ar === 'false' ? false : null,
     paused: raw.paused === true || raw.paused === 'true',
     intervalSec: raw.intervalSec !== '' && isIntervalSec(Number(raw.intervalSec)) ? Number(raw.intervalSec) : null,

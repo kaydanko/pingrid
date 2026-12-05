@@ -30,7 +30,9 @@ export function effectiveAutoRenew(r: Resource, ssl?: SslInfo): { auto: boolean;
   return { auto: isAutoIssuer(ssl), inferred: true };
 }
 
-export const isHttps = (url: string) => /^https:\/\//i.test(url);
+/** https:// and wss:// carry a certificate worth watching. */
+export const hasTls = (url: string) => /^(https|wss):\/\//i.test(url);
+export const isWebSocket = (url: string) => /^wss?:\/\//i.test(url);
 
 /** Quick picks in the UI; any whole number of seconds in range is allowed. */
 export const INTERVAL_PRESETS: readonly IntervalSec[] = [30, 60, 120, 300];
@@ -77,7 +79,7 @@ export function daysLeft(ssl: SslInfo, now: number): number {
 export type SslLevel = 'none' | 'pending' | 'error' | 'ok' | 'warn' | 'expired';
 
 export function sslLevel(r: Resource, st: ResourceStatus | undefined, settings: Settings, now: number): SslLevel {
-  if (!r.checkSsl || !isHttps(r.url)) return 'none';
+  if (!r.checkSsl || !hasTls(r.url)) return 'none';
   if (!st?.ssl) return st?.sslError ? 'error' : 'pending';
   const d = daysLeft(st.ssl, now);
   if (d <= 0) return 'expired';
