@@ -44,13 +44,15 @@ class FakeSocket {
   static OPEN = 1;
   static next: 'open' | 'error' = 'open';
   static opened: string[] = [];
+  static protocols: (string[] | undefined)[] = [];
   readyState = 0;
   onopen: (() => void) | null = null;
   onerror: (() => void) | null = null;
   onclose: ((e: { code: number }) => void) | null = null;
   closed = false;
-  constructor(url: string) {
+  constructor(url: string, protocols?: string[]) {
     FakeSocket.opened.push(url);
+    FakeSocket.protocols.push(protocols);
     const outcome = FakeSocket.next;
     queueMicrotask(() => {
       if (outcome === 'open') {
@@ -71,6 +73,7 @@ class FakeSocket {
 describe('WebSocket checks in the browser', () => {
   beforeEach(() => {
     FakeSocket.opened = [];
+    FakeSocket.protocols = [];
     vi.stubGlobal('WebSocket', FakeSocket);
   });
 
@@ -82,6 +85,14 @@ describe('WebSocket checks in the browser', () => {
     expect(proxyCalls).toBe(0);
     expect(siteCalls).toBe(0);
     expect(FakeSocket.opened).toEqual(['wss://ws.example/v2/ws']);
+  });
+
+  it('offers the subprotocols it is given, and none by default', async () => {
+    FakeSocket.next = 'open';
+    const checker = createChecker('');
+    await checker.checkHttp('wss://ws.example/', 5000, ['pda-relay.cbor.v2']);
+    await checker.checkHttp('wss://ws.example/', 5000);
+    expect(FakeSocket.protocols).toEqual([['pda-relay.cbor.v2'], undefined]);
   });
 
   it('is down when the socket cannot connect', async () => {

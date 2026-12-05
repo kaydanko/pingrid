@@ -78,4 +78,12 @@ describe('WebSocket addresses', () => {
     const { resources } = parseImport('x.json', JSON.stringify({ resources: [{ url: 'wss://a.example/ws' }, { url: 'ws://b.example/ws' }] }));
     expect(resources.map((r) => r.checkSsl)).toEqual([true, false]);
   });
+
+  it('keeps the subprotocol through CSV and JSON, only for sockets', () => {
+    const sock = r({ id: 's', url: 'wss://relay.example/v2/ws', wsProtocol: 'pda-relay.cbor.v2' });
+    expect(parseImport('x.csv', toCsv([sock])).resources[0].wsProtocol).toBe('pda-relay.cbor.v2');
+    expect(parseImport('x.json', toJson([sock], DEFAULT_SETTINGS)).resources[0].wsProtocol).toBe('pda-relay.cbor.v2');
+    const site = parseImport('x.json', JSON.stringify([{ url: 'https://a.example/', wsProtocol: 'x' }])).resources[0];
+    expect(site.wsProtocol).toBeNull();
+  });
 });

@@ -101,10 +101,10 @@ fn log_check(url: &str, result: &Result<reqwest::Response, reqwest::Error>, late
 /// through the WebSocket handshake instead, see `ws.rs`).
 /// `ok` is true for any status below 400 (redirects are followed).
 #[tauri::command]
-pub async fn check_http(url: String, timeout_ms: Option<u64>) -> HttpCheck {
+pub async fn check_http(url: String, timeout_ms: Option<u64>, protocols: Option<Vec<String>>) -> HttpCheck {
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(10_000).clamp(1_000, 60_000));
     if crate::ws::is_ws(&url) {
-        return crate::ws::check_ws(&url, timeout).await;
+        return crate::ws::check_ws(&url, timeout, &protocols.unwrap_or_default()).await;
     }
     let started = Instant::now();
     let result = check_client()
@@ -184,14 +184,14 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn online_and_offline() {
-        let up = check_http("https://github.com".into(), Some(10_000)).await;
+        let up = check_http("https://github.com".into(), Some(10_000), None).await;
         assert!(up.ok, "{:?}", up.error);
-        let down = check_http("https://pingrid-demo.invalid".into(), Some(5_000)).await;
+        let down = check_http("https://pingrid-demo.invalid".into(), Some(5_000), None).await;
         assert!(!down.ok);
         let err = down.error.unwrap();
         println!("dns failure  -> {err}");
         assert!(!err.starts_with("error sending request"), "{err}");
-        let cert = check_http("https://expired.badssl.com".into(), Some(30_000)).await;
+        let cert = check_http("https://expired.badssl.com".into(), Some(30_000), None).await;
         let err = cert.error.unwrap();
         println!("expired cert -> {err}");
         assert!(err.to_lowercase().contains("expired"), "{err}");

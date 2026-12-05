@@ -5,7 +5,7 @@ import { actions, useApp } from '../lib/store';
 import { normalizeUrl } from '../lib/importExport';
 import { uid } from '../lib/defaults';
 import { monitor } from '../engine/monitor';
-import { daysLeft, isAutoIssuer, hasTls, isIntervalSec, issuerLabel } from '../engine/rules';
+import { daysLeft, isAutoIssuer, hasTls, isIntervalSec, isWebSocket, issuerLabel, normalizeWsProtocol, parseWsProtocols } from '../engine/rules';
 import { IntervalPicker } from './IntervalPicker';
 import { useLang, useT } from '../hooks/useT';
 import { daysWord, formatDate, formatInterval } from '../i18n';
@@ -26,6 +26,7 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
   const [checkSsl, setCheckSsl] = useState(true);
   const [renew, setRenew] = useState<RenewChoice>('detect');
   const [paused, setPaused] = useState(false);
+  const [wsProtocol, setWsProtocol] = useState('');
   // null = follow the global default from Settings.
   const [interval, setInterval_] = useState<IntervalSec | null>(null);
   const [intervalOk, setIntervalOk] = useState(true);
@@ -34,6 +35,8 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
   const [confirmDelete, setConfirmDelete] = useState(false);
   const nameId = useId();
   const urlId = useId();
+  const protoId = useId();
+  const protoHintId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -42,6 +45,7 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
     setCheckSsl(existing?.checkSsl ?? true);
     setRenew(existing?.autoRenew === true ? 'auto' : existing?.autoRenew === false ? 'manual' : 'detect');
     setPaused(!!existing?.paused);
+    setWsProtocol(existing?.wsProtocol ?? '');
     setInterval_(isIntervalSec(existing?.intervalSec) ? existing.intervalSec : null);
     setIntervalOk(true);
     setTouched(false);
@@ -54,6 +58,8 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
   const normalized = normalizeUrl(url);
   const sameUrl = !!existing && normalized === (normalizeUrl(existing.url) ?? existing.url);
   const https = normalized ? hasTls(normalized) : /^(https|wss)/i.test(url.trim()) || !url.includes('://');
+  const socket = normalized ? isWebSocket(normalized) : /^wss?:\/\//i.test(url.trim());
+  const protocolOk = !socket || parseWsProtocols(wsProtocol) !== null;
   const ssl = probe.ssl ?? (sameUrl ? knownSsl : undefined);
   const suggestedAuto = ssl ? isAutoIssuer(ssl) : null;
 
@@ -72,13 +78,14 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
 
   const save = () => {
     setTouched(true);
-    if (!normalized || !intervalOk) return;
+    if (!normalized || !intervalOk || !protocolOk) return;
     const patch: Omit<Resource, 'id' | 'createdAt'> = {
       name: name.trim() || new URL(normalized).hostname,
       url: normalized,
       checkSsl: checkSsl && hasTls(normalized),
       autoRenew: renew === 'detect' ? null : renew === 'auto',
       intervalSec: interval,
+      wsProtocol: isWebSocket(normalized) ? normalizeWsProtocol(wsProtocol) : null,
       paused,
     };
     if (existing) {
@@ -164,6 +171,27 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
           />
           {touched && !normalized && url.trim() && <p className="mt-1.5 text-xs text-bad">{t('editor.urlInvalid')}</p>}
         </div>
+
+        {socket && (
+          <div>
+            <FieldLabel htmlFor={protoId}>{t('editor.wsProtocol')}</FieldLabel>
+            <input
+              id={protoId}
+              className={cx('field font-mono', !protocolOk && 'border-bad!')}
+              placeholder={t('editor.wsProtocolPh')}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-describedby={protoHintId}
+              aria-invalid={!protocolOk}
+              value={wsProtocol}
+              onChange={(e) => setWsProtocol(e.target.value)}
+            />
+            <p id={protoHintId} className={cx('mt-1.5 text-xs', protocolOk ? 'text-muted' : 'text-bad')}>
+              {t(protocolOk ? 'editor.wsProtocolHint' : 'editor.wsProtocolInvalid')}
+            </p>
+          </div>
+        )}
 
         <div>
           <FieldLabel htmlFor={nameId}>{t('editor.name')}</FieldLabel>

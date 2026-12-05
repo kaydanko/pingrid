@@ -1,9 +1,9 @@
 import { normalizeSettings } from './defaults';
 import { uid } from './defaults';
-import { hasTls, isIntervalSec } from '../engine/rules';
+import { hasTls, isIntervalSec, isWebSocket, normalizeWsProtocol } from '../engine/rules';
 import type { ExportBundle, Resource, Settings } from '../types';
 
-const CSV_COLS = ['name', 'url', 'checkSsl', 'autoRenew', 'paused', 'intervalSec'] as const;
+const CSV_COLS = ['name', 'url', 'checkSsl', 'autoRenew', 'paused', 'intervalSec', 'wsProtocol'] as const;
 
 export function toJson(resources: Resource[], settings: Settings): string {
   const bundle: ExportBundle = {
@@ -28,6 +28,7 @@ export function toCsv(resources: Resource[]): string {
       String(!!r.paused),
       // Empty = use the global default.
       isIntervalSec(r.intervalSec) ? String(r.intervalSec) : '',
+      r.wsProtocol ?? '',
     ]
       .map(csvCell)
       .join(','),
@@ -92,6 +93,7 @@ function toResource(raw: Record<string, unknown>): Resource | null {
     autoRenew: ar === true || ar === 'auto' || ar === 'true' ? true : ar === false || ar === 'manual' || ar === 'false' ? false : null,
     paused: raw.paused === true || raw.paused === 'true',
     intervalSec: raw.intervalSec !== '' && isIntervalSec(Number(raw.intervalSec)) ? Number(raw.intervalSec) : null,
+    wsProtocol: isWebSocket(url) ? normalizeWsProtocol(typeof raw.wsProtocol === 'string' ? raw.wsProtocol : null) : null,
     createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
   };
 }
@@ -115,7 +117,7 @@ export function parseImport(fileName: string, text: string): ImportResult {
   const header = rows[0].map((h) => h.trim().toLowerCase());
   const hasHeader = header.includes('url');
   const idx = (k: string, fallback: number) => (hasHeader ? header.indexOf(k.toLowerCase()) : fallback);
-  const cols = { name: idx('name', 0), url: idx('url', 1), checkSsl: idx('checkSsl', 2), autoRenew: idx('autoRenew', 3), paused: idx('paused', 4), intervalSec: idx('intervalSec', 5) };
+  const cols = { name: idx('name', 0), url: idx('url', 1), checkSsl: idx('checkSsl', 2), autoRenew: idx('autoRenew', 3), paused: idx('paused', 4), intervalSec: idx('intervalSec', 5), wsProtocol: idx('wsProtocol', 6) };
   const body = hasHeader ? rows.slice(1) : rows;
   const resources = body
     .map((r) =>
@@ -126,6 +128,7 @@ export function parseImport(fileName: string, text: string): ImportResult {
         autoRenew: cols.autoRenew >= 0 ? r[cols.autoRenew] : undefined,
         paused: cols.paused >= 0 ? r[cols.paused] : undefined,
         intervalSec: cols.intervalSec >= 0 ? r[cols.intervalSec] : undefined,
+        wsProtocol: cols.wsProtocol >= 0 ? r[cols.wsProtocol] : undefined,
       } ),
     )
     .filter((r): r is Resource => !!r);

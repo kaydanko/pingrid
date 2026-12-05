@@ -1,6 +1,6 @@
 [package]
 name = "pingrid"
-version = "0.1.2"
+version = "0.1.3"
 description = "Pingrid — local-first uptime & SSL wallboard"
 authors = ["Syntrope"]
 license = "MIT"

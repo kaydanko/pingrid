@@ -19,6 +19,11 @@ export interface Resource {
   intervalSec?: IntervalSec | null;
   /** Paused resources are shown dimmed and never checked. */
   paused?: boolean;
+  /**
+   * ws/wss only: subprotocols offered in `Sec-WebSocket-Protocol`, comma-separated
+   * (e.g. "pda-relay.cbor.v2"). Some servers refuse the handshake without one.
+   */
+  wsProtocol?: string | null;
   createdAt: number;
 }
 

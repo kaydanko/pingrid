@@ -79,6 +79,10 @@ export const uk: Dict = {
 
   'editor.addTitle': 'Новий ресурс',
   'editor.editTitle': 'Редагувати ресурс',
+  'editor.wsProtocol': 'Підпротокол',
+  'editor.wsProtocolPh': 'необов’язково',
+  'editor.wsProtocolHint': 'Потрібен, якщо сервер приймає лише клієнтів зі своїм протоколом і без нього відповідає 426. Кілька пишіть через кому.',
+  'editor.wsProtocolInvalid': 'У назві протоколу не може бути лапок, дужок, слешів чи двокрапки. Кілька пишіть через кому.',
   'editor.name': 'Назва',
   'editor.namePh': 'API оплат',
   'editor.url': 'Адреса',

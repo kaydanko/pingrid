@@ -13,7 +13,7 @@ import { actions, getState, setState, subscribe } from '../lib/store';
 import { HISTORY_LEN } from '../lib/defaults';
 import { createChecker, type NetworkChecker, type ProxyStatus } from '../platform/networkChecker';
 import { dispatch } from '../platform/notifier';
-import { CONFIRM_RETRY_MS, DAY, daysLeft, dueAt, effectiveAutoRenew, evaluateSsl, isDue, hasTls, onFailure } from './rules';
+import { CONFIRM_RETRY_MS, DAY, daysLeft, dueAt, effectiveAutoRenew, evaluateSsl, isDue, hasTls, onFailure, parseWsProtocols } from './rules';
 import type { Alert, AlertKind, CheckOutcome, Resource, ResourceStatus, Severity, SslInfo } from '../types';
 
 const SSL_REFRESH_MS = 6 * 3_600_000;
@@ -211,7 +211,7 @@ class Monitor {
       const wantSsl = this.sslDue(r, st, !!opts.forceSsl);
 
       const [http, ssl] = await Promise.allSettled([
-        this.checker.checkHttp(r.url, settings.timeoutMs),
+        this.checker.checkHttp(r.url, settings.timeoutMs, parseWsProtocols(r.wsProtocol) ?? []),
         wantSsl ? this.checker.inspectTls(r.url, settings.timeoutMs) : Promise.resolve(null),
       ]);
 

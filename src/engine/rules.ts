@@ -34,6 +34,25 @@ export function effectiveAutoRenew(r: Resource, ssl?: SslInfo): { auto: boolean;
 export const hasTls = (url: string) => /^(https|wss):\/\//i.test(url);
 export const isWebSocket = (url: string) => /^wss?:\/\//i.test(url);
 
+/** RFC 7230 token: what a Sec-WebSocket-Protocol value may contain. */
+const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/**
+ * Parses a subprotocol list typed by the user ("a, b" or "a b").
+ * Returns [] for an empty field and null when a name is not a valid token.
+ */
+export function parseWsProtocols(input: string | null | undefined): string[] | null {
+  const parts = (input ?? '').split(/[\s,]+/).filter(Boolean);
+  if (!parts.every((p) => TOKEN.test(p))) return null;
+  return [...new Set(parts)];
+}
+
+/** Stored form: "a, b", or null when empty or invalid. */
+export function normalizeWsProtocol(input: string | null | undefined): string | null {
+  const list = parseWsProtocols(input);
+  return list && list.length ? list.join(', ') : null;
+}
+
 /** Quick picks in the UI; any whole number of seconds in range is allowed. */
 export const INTERVAL_PRESETS: readonly IntervalSec[] = [30, 60, 120, 300];
 /** Faster than this hammers the target and overlaps the 15 s anti-flap retry. */

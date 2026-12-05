@@ -52,56 +52,113 @@ fn accept_for(key: &str) -> String {
     B64.encode(digest.as_ref())
 }
 
-/// Sends the upgrade request and reads the response head. Returns the status code.
-async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, host_header: &str, path: &str) -> Result<u16, String> {
-    let mut nonce = [0u8; 16];
-    SystemRandom::new().fill(&mut nonce).map_err(|_| "no randomness".to_string())?;
-    let key = B64.encode(nonce);
-    let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host_header}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-         Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nUser-Agent: {ua}\r\n\
-         Cache-Control: no-cache\r\n\r\n",
-        ua = crate::checker::USER_AGENT,
-    );
-    stream.write_all(request.as_bytes()).await.map_err(|e| format!("send failed: {e}"))?;
+/// What the server answered to the upgrade request.
+#[derive(Debug, PartialEq)]
+enum Answer {
+    Upgraded,
+    /// Any status other than 101, with the server's own explanation when it gave a short one.
+    Refused { status: u16, reason: Option<String> },
+}
 
-    let mut head = Vec::with_capacity(512);
-    let mut buf = [0u8; 1024];
-    loop {
-        let n = stream.read(&mut buf).await.map_err(|e| format!("read failed: {e}"))?;
-        if n == 0 {
-            return Err("connection closed during handshake".into());
-        }
-        head.extend_from_slice(&buf[..n]);
-        if head.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-        if head.len() > MAX_HEAD {
-            return Err("not a WebSocket answer".into());
-        }
+fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.split("\r\n")
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim())
+}
+
+/// First line of a short plain-text body ("Sec-WebSocket-Protocol: x is required").
+/// HTML error pages and binary bodies are not worth showing on a tile.
+fn reason_from_body(body: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(body);
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    if line.starts_with('<') || line.chars().any(|c| c.is_control()) {
+        return None;
     }
+    Some(line.chars().take(160).collect())
+}
 
-    let text = String::from_utf8_lossy(&head);
-    let mut lines = text.split("\r\n");
-    let status_line = lines.next().unwrap_or_default();
-    let status: u16 = status_line
+/// Checks a complete response head (and whatever body arrived with it) against the request.
+fn judge(raw: &[u8], key: &str, offered: &[String]) -> Result<Answer, String> {
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| "incomplete answer".to_string())?;
+    let head = String::from_utf8_lossy(&raw[..split]);
+    let status: u16 = head
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| "not an HTTP answer".to_string())?;
     if status != 101 {
-        return Ok(status);
+        return Ok(Answer::Refused {
+            status,
+            reason: reason_from_body(&raw[split + 4..]),
+        });
     }
-    let accept = lines
-        .take_while(|l| !l.is_empty())
-        .filter_map(|l| l.split_once(':'))
-        .find(|(k, _)| k.trim().eq_ignore_ascii_case("sec-websocket-accept"))
-        .map(|(_, v)| v.trim().to_owned());
-    match accept {
-        Some(a) if a == accept_for(&key) => Ok(101),
-        Some(_) => Err("wrong Sec-WebSocket-Accept".into()),
-        None => Err("no Sec-WebSocket-Accept".into()),
+    match header(&head, "sec-websocket-accept") {
+        Some(a) if a == accept_for(key) => {}
+        Some(_) => return Err("wrong Sec-WebSocket-Accept".into()),
+        None => return Err("no Sec-WebSocket-Accept".into()),
     }
+    // RFC 6455 4.1: the server must pick one of the offered subprotocols, or none
+    // when none were offered. Browsers drop the connection otherwise, so do we.
+    match (header(&head, "sec-websocket-protocol"), offered.is_empty()) {
+        (None, true) => Ok(Answer::Upgraded),
+        (Some(p), false) if offered.iter().any(|o| o == p) => Ok(Answer::Upgraded),
+        (None, false) => Err(format!("server accepted no subprotocol (offered {})", offered.join(", "))),
+        (Some(p), _) => Err(format!("server chose subprotocol {p}, which was not offered")),
+    }
+}
+
+/// Sends the upgrade request and reads the answer.
+async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    host_header: &str,
+    path: &str,
+    offered: &[String],
+) -> Result<Answer, String> {
+    let mut nonce = [0u8; 16];
+    SystemRandom::new().fill(&mut nonce).map_err(|_| "no randomness".to_string())?;
+    let key = B64.encode(nonce);
+    let protocol_line = if offered.is_empty() {
+        String::new()
+    } else {
+        format!("Sec-WebSocket-Protocol: {}\r\n", offered.join(", "))
+    };
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host_header}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+         Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{protocol_line}User-Agent: {ua}\r\n\
+         Cache-Control: no-cache\r\n\r\n",
+        ua = crate::checker::USER_AGENT,
+    );
+    stream.write_all(request.as_bytes()).await.map_err(|e| format!("send failed: {e}"))?;
+
+    let mut raw = Vec::with_capacity(512);
+    let mut buf = [0u8; 1024];
+    let head_end = loop {
+        let n = stream.read(&mut buf).await.map_err(|e| format!("read failed: {e}"))?;
+        if n == 0 {
+            return Err("connection closed during handshake".into());
+        }
+        raw.extend_from_slice(&buf[..n]);
+        if let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+        if raw.len() > MAX_HEAD {
+            return Err("not a WebSocket answer".into());
+        }
+    };
+    // A refusal's body often explains it but may arrive in the next packet: wait briefly for it.
+    let refused = !raw.starts_with(b"HTTP/1.1 101") && !raw.starts_with(b"HTTP/1.0 101");
+    if refused && raw.len() == head_end {
+        if let Ok(Ok(n)) = timeout(Duration::from_millis(500), stream.read(&mut buf)).await {
+            raw.extend_from_slice(&buf[..n]);
+        }
+    }
+    judge(&raw, &key, offered)
 }
 
 /// Close frame, code 1000, masked as RFC 6455 requires from clients. Best effort.
@@ -117,7 +174,8 @@ async fn close<S: AsyncWrite + Unpin>(stream: &mut S) {
     .await;
 }
 
-async fn run(url: &reqwest::Url) -> Result<u16, String> {
+/// Returns the answer and the time it took to get it (the close frame is not counted).
+async fn run(url: &reqwest::Url, offered: &[String], started: Instant) -> Result<(Answer, Duration), String> {
     let secure = url.scheme() == "wss";
     let host = url.host_str().ok_or("no host")?;
     let port = url.port_or_known_default().unwrap_or(if secure { 443 } else { 80 });
@@ -141,65 +199,55 @@ async fn run(url: &reqwest::Url) -> Result<u16, String> {
             .connect(name, tcp)
             .await
             .map_err(|e| format!("TLS: {e}"))?;
-        let status = handshake(&mut tls, &host_header, &path).await?;
+        let answer = handshake(&mut tls, &host_header, &path, offered).await?;
+        let took = started.elapsed();
         close(&mut tls).await;
-        Ok(status)
+        Ok((answer, took))
     } else {
         let mut tcp = tcp;
-        let status = handshake(&mut tcp, &host_header, &path).await?;
+        let answer = handshake(&mut tcp, &host_header, &path, offered).await?;
+        let took = started.elapsed();
         close(&mut tcp).await;
-        Ok(status)
+        Ok((answer, took))
     }
 }
 
 /// Time to the `101` answer (DNS + TCP + TLS + upgrade), same as an HTTP check's time to headers.
-pub async fn check_ws(url: &str, limit: Duration) -> HttpCheck {
+/// `offered`: subprotocols for `Sec-WebSocket-Protocol`; some servers refuse the handshake without one.
+pub async fn check_ws(url: &str, limit: Duration, offered: &[String]) -> HttpCheck {
     let started = Instant::now();
+    let failed = |status: Option<u16>, latency_ms: u64, error: String| HttpCheck {
+        ok: false,
+        status,
+        latency_ms,
+        error: Some(error),
+        final_url: None,
+    };
     let parsed = match reqwest::Url::parse(url) {
         Ok(u) => u,
-        Err(e) => {
-            return HttpCheck {
-                ok: false,
-                status: None,
-                latency_ms: 0,
-                error: Some(format!("invalid URL: {e}")),
-                final_url: None,
-            }
-        }
+        Err(e) => return failed(None, 0, format!("invalid URL: {e}")),
     };
-    // The timer stops at the handshake; the close frame is not part of the latency.
-    let result = timeout(limit, async {
-        let r = run(&parsed).await;
-        (r, started.elapsed())
-    })
-    .await;
-    let (result, elapsed) = match result {
-        Ok((r, e)) => (r, e),
-        Err(_) => (Err("timeout".to_string()), started.elapsed()),
+    let result = match timeout(limit, run(&parsed, offered, started)).await {
+        Ok(r) => r,
+        Err(_) => Err("timeout".to_string()),
     };
-    let latency_ms = elapsed.as_millis() as u64;
     match result {
-        Ok(101) => HttpCheck {
+        Ok((Answer::Upgraded, took)) => HttpCheck {
             ok: true,
             status: Some(101),
-            latency_ms,
+            latency_ms: took.as_millis() as u64,
             error: None,
             final_url: Some(url.to_owned()),
         },
-        Ok(status) => HttpCheck {
-            ok: false,
-            status: Some(status),
-            latency_ms,
-            error: Some(format!("HTTP {status}: no WebSocket upgrade")),
-            final_url: None,
-        },
-        Err(e) => HttpCheck {
-            ok: false,
-            status: None,
-            latency_ms,
-            error: Some(e),
-            final_url: None,
-        },
+        Ok((Answer::Refused { status, reason }, took)) => failed(
+            Some(status),
+            took.as_millis() as u64,
+            match reason {
+                Some(r) => format!("HTTP {status}: {r}"),
+                None => format!("HTTP {status}: no WebSocket upgrade"),
+            },
+        ),
+        Err(e) => failed(None, started.elapsed().as_millis() as u64, e),
     }
 }
 
@@ -221,12 +269,40 @@ mod tests {
         assert!(!is_ws("ws"));
     }
 
+    const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
+    const ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+
+    fn upgraded(extra: &str) -> Vec<u8> {
+        format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {ACCEPT}\r\n{extra}\r\n").into_bytes()
+    }
+
+    #[test]
+    fn judges_subprotocol_negotiation() {
+        let offered = vec!["pda-relay.cbor.v2".to_string()];
+        assert_eq!(judge(&upgraded(""), KEY, &[]), Ok(Answer::Upgraded));
+        assert_eq!(judge(&upgraded("Sec-WebSocket-Protocol: pda-relay.cbor.v2\r\n"), KEY, &offered), Ok(Answer::Upgraded));
+        assert!(judge(&upgraded(""), KEY, &offered).unwrap_err().contains("no subprotocol"));
+        assert!(judge(&upgraded("Sec-WebSocket-Protocol: other\r\n"), KEY, &offered).unwrap_err().contains("not offered"));
+        assert!(judge(&upgraded("Sec-WebSocket-Protocol: x\r\n"), KEY, &[]).is_err());
+    }
+
+    #[test]
+    fn keeps_the_servers_reason_for_a_refusal() {
+        let raw = b"HTTP/1.1 426 Upgrade Required\r\nContent-Length: 53\r\n\r\nSec-WebSocket-Protocol: pda-relay.cbor.v2 is required\n";
+        assert_eq!(
+            judge(raw, KEY, &[]),
+            Ok(Answer::Refused { status: 426, reason: Some("Sec-WebSocket-Protocol: pda-relay.cbor.v2 is required".into()) })
+        );
+        let html = b"HTTP/1.1 404 Not Found\r\n\r\n<!doctype html><title>x</title>";
+        assert_eq!(judge(html, KEY, &[]), Ok(Answer::Refused { status: 404, reason: None }));
+    }
+
     #[tokio::test]
     #[ignore]
     async fn public_echo_server() {
-        let up = check_ws("wss://echo.websocket.org/", Duration::from_secs(10)).await;
+        let up = check_ws("wss://echo.websocket.org/", Duration::from_secs(10), &[]).await;
         assert!(up.ok, "{:?}", up.error);
-        let page = check_ws("wss://github.com/", Duration::from_secs(10)).await;
+        let page = check_ws("wss://github.com/", Duration::from_secs(10), &[]).await;
         assert!(!page.ok);
         println!("non-socket -> {:?}", page.error);
     }

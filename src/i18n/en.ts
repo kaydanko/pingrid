@@ -77,6 +77,10 @@ export const en = {
 
   'editor.addTitle': 'Add resource',
   'editor.editTitle': 'Edit resource',
+  'editor.wsProtocol': 'Subprotocol',
+  'editor.wsProtocolPh': 'optional',
+  'editor.wsProtocolHint': 'Needed when the server only accepts clients that name its protocol and answers 426 without one. Separate several with commas.',
+  'editor.wsProtocolInvalid': 'A protocol name cannot contain quotes, brackets, slashes or colons. Separate several with commas.',
   'editor.name': 'Name',
   'editor.namePh': 'Billing API',
   'editor.url': 'URL',
