@@ -2,6 +2,7 @@ mod awake;
 mod checker;
 mod legacy;
 mod tls;
+mod updater;
 mod ws;
 
 use tauri_plugin_sql::{Migration, MigrationKind};
@@ -25,7 +26,11 @@ fn migrations() -> Vec<Migration> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Android installs updates through PackageInstaller, from Kotlin.
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(updater::android::init());
+    builder
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations("sqlite:pingrid.db", migrations())
@@ -34,8 +39,10 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(awake::AwakeState::default())
+        .manage(updater::Updater::default())
         .setup(|app| {
             legacy::migrate(app.handle());
+            updater::cleanup(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -44,6 +51,9 @@ pub fn run() {
             checker::post_form,
             tls::inspect_tls,
             awake::keep_awake,
+            updater::update_status,
+            updater::update_check,
+            updater::update_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pingrid");

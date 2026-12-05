@@ -4,6 +4,7 @@ import { Button, FieldLabel, Modal, Segmented, Toggle, cx } from './ui';
 import { actions, useApp } from '../lib/store';
 import { normalizeUrl } from '../lib/importExport';
 import { uid } from '../lib/defaults';
+import { markUnsaved } from '../lib/unsaved';
 import { monitor } from '../engine/monitor';
 import { daysLeft, isAutoIssuer, hasTls, isIntervalSec, isWebSocket, issuerLabel, normalizeWsProtocol, parseWsProtocols } from '../engine/rules';
 import { IntervalPicker } from './IntervalPicker';
@@ -54,6 +55,20 @@ export function ResourceEditor({ id, open, onClose }: { id: string | null; open:
     // Only reset when the dialog opens or switches resource.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, id]);
+
+  // Changes that exist only in this dialog: an update asks before restarting over them.
+  const initialRenew: RenewChoice = existing?.autoRenew === true ? 'auto' : existing?.autoRenew === false ? 'manual' : 'detect';
+  const dirty =
+    open &&
+    (name !== (existing?.name ?? '') ||
+      url !== (existing?.url ?? '') ||
+      checkSsl !== (existing?.checkSsl ?? true) ||
+      renew !== initialRenew ||
+      paused !== !!existing?.paused ||
+      wsProtocol !== (existing?.wsProtocol ?? '') ||
+      interval !== (isIntervalSec(existing?.intervalSec) ? existing.intervalSec : null));
+  useEffect(() => markUnsaved('resource-editor', dirty), [dirty]);
+  useEffect(() => () => markUnsaved('resource-editor', false), []);
 
   const normalized = normalizeUrl(url);
   const sameUrl = !!existing && normalized === (normalizeUrl(existing.url) ?? existing.url);

@@ -72,6 +72,8 @@ export interface Settings {
   prioritySort: boolean;
   /** Keep the display on while resources are on the board. */
   keepAwake: boolean;
+  /** Native builds: ask the syntrope store for a newer version on every launch. */
+  autoUpdate: boolean;
   /** Days before expiry that trigger a warning. */
   sslThresholds: number[];
   /** Hide early (>= autoRenewUrgentDays) warnings for auto-renewing certs. */

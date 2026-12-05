@@ -155,28 +155,49 @@ function debounce(fn: () => void, ms: number) {
   let t: ReturnType<typeof setTimeout> | undefined;
   const run = () => {
     clearTimeout(t);
-    t = setTimeout(fn, ms);
+    t = setTimeout(() => {
+      t = undefined;
+      fn();
+    }, ms);
   };
   run.flush = () => {
+    if (!t) return;
     clearTimeout(t);
+    t = undefined;
     fn();
   };
   return run;
 }
 
+let flushAll: () => Promise<void> = async () => undefined;
+
+/** Write everything still waiting in a timer and wait for it: before the app restarts itself. */
+export const flushPersistence = () => flushAll();
+
 function startPersistence(storage: StorageAdapter) {
   let last = state;
+  const pending = new Set<Promise<unknown>>();
+  const track = (p: Promise<unknown>) => {
+    pending.add(p);
+    void p.finally(() => pending.delete(p));
+  };
   const saveResources = debounce(() => {
-    storage.saveResources(state.resources).catch((e) => console.error('[pingrid] save resources', e));
+    track(storage.saveResources(state.resources).catch((e) => console.error('[pingrid] save resources', e)));
   }, 300);
   const saveSettings = debounce(() => {
-    storage.setKV(K_SETTINGS, state.settings).catch((e) => console.error('[pingrid] save settings', e));
+    track(storage.setKV(K_SETTINGS, state.settings).catch((e) => console.error('[pingrid] save settings', e)));
   }, 300);
   // Statuses change on every check. They are only needed to restore the board
   // and the alert bookkeeping after a restart, so write at most every 30 s.
   const saveStatuses = throttle(() => {
-    storage.setKV(K_STATUSES, state.statuses).catch((e) => console.error('[pingrid] save statuses', e));
+    track(storage.setKV(K_STATUSES, state.statuses).catch((e) => console.error('[pingrid] save statuses', e)));
   }, 30_000);
+  flushAll = async () => {
+    saveResources.flush();
+    saveSettings.flush();
+    saveStatuses.flush();
+    await Promise.allSettled([...pending]);
+  };
 
   subscribe(() => {
     if (state.resources !== last.resources) saveResources();

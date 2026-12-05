@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timeoutMs: 10_000,
   prioritySort: true,
   keepAwake: true,
+  autoUpdate: true,
   sslThresholds: [30, 14, 7, 3, 1],
   suppressEarlyForAuto: true,
   autoRenewUrgentDays: 5,
@@ -35,6 +36,7 @@ export function normalizeSettings(raw: unknown): Settings {
     timeoutMs: num(s.timeoutMs, d.timeoutMs, 2000, 60000),
     prioritySort: typeof s.prioritySort === 'boolean' ? s.prioritySort : d.prioritySort,
     keepAwake: typeof s.keepAwake === 'boolean' ? s.keepAwake : d.keepAwake,
+    autoUpdate: typeof s.autoUpdate === 'boolean' ? s.autoUpdate : d.autoUpdate,
     sslThresholds: Array.isArray(s.sslThresholds)
       ? [...new Set(s.sslThresholds.filter((x) => typeof x === 'number' && x > 0 && x <= 365))].sort((a, b) => b - a)
       : d.sslThresholds,

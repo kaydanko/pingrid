@@ -6,11 +6,13 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { DonatePanel } from './components/DonatePanel';
 import { TopBar } from './components/TopBar';
 import { Toaster } from './components/toast';
-import { actions, useApp } from './lib/store';
+import { actions, getState, useApp } from './lib/store';
 import { demoResources } from './lib/demo';
 import { monitor } from './engine/monitor';
 import { useWakeLock } from './hooks/useWakeLock';
 import { primeAudio, requestOsPermission } from './platform/notifier';
+import { startUpdater } from './platform/updater';
+import { UpdatePrompt } from './components/UpdatesSection';
 
 export default function App() {
   const ready = useApp((s) => s.ready);
@@ -34,6 +36,12 @@ export default function App() {
     if (!ready) return;
     monitor.start();
     return () => monitor.stop();
+  }, [ready]);
+
+  // Once per launch, with the setting as it was saved. Turning it on later
+  // takes effect on the next launch; the button in Settings works any time.
+  useEffect(() => {
+    if (ready) void startUpdater(getState().settings.autoUpdate);
   }, [ready]);
 
   // Audio and notification permission both need a user gesture in browsers.
@@ -68,6 +76,7 @@ export default function App() {
       <ResourceEditor open={editor.open} id={editor.id} onClose={closeEditor} />
       <SettingsPanel open={settingsOpen} onClose={closeSettings} onDonate={openDonate} />
       <DonatePanel open={donateOpen} onClose={closeDonate} />
+      <UpdatePrompt />
       <Toaster />
     </div>
   );

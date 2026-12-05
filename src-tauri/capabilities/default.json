@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Pingrid main window: local SQLite, OS notifications, opening donation pages.",
+  "description": "Pingrid main window: local SQLite, OS notifications, opening donation pages and the store page.",
   "windows": [
     "main"
   ],
@@ -21,6 +21,9 @@
         },
         {
           "url": "https://patreon.com/*"
+        },
+        {
+          "url": "https://store.syntrope.app/*"
         }
       ]
     }

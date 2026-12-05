@@ -10,6 +10,7 @@ import { isTauri, platformLabel } from '../platform/env';
 import { useT } from '../hooks/useT';
 import type { Settings } from '../types';
 import { IntervalPicker } from './IntervalPicker';
+import { UpdatesSection } from './UpdatesSection';
 
 type Tab = 'general' | 'alerts' | 'data';
 const THRESHOLD_CHOICES = [60, 30, 21, 14, 7, 5, 3, 2, 1];
@@ -167,6 +168,11 @@ export function SettingsPanel({ open, onClose, onDonate }: { open: boolean; onCl
                 </p>
               )}
               <p className="mt-2 text-xs leading-relaxed text-muted">{t('settings.webProxyHint')}</p>
+            </Section>
+          )}
+          {isTauri && (
+            <Section title={t('update.title')}>
+              <UpdatesSection />
             </Section>
           )}
           <div className="pt-1 pb-3">

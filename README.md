@@ -258,6 +258,23 @@ This is how you move a setup between desktop, Android, and the PWA.
 
 ---
 
+## Updates
+
+Native builds installed from the [syntrope store](https://store.syntrope.app/apps/pingrid) update themselves, following the store's update protocol. With **Settings → General → Check for updates automatically** on (the default), every launch fetches `https://store.syntrope.app/updates/pingrid/{mac|windows|linux|android}.json`. That request is all the store gets: no version, no identifier, no User-Agent. **Check for updates** in the same place works with the setting off too, and says what it found.
+
+If the file's `version` is newer (numbers compared part by part, `1.0.0-beta` below `1.0.0`), Pingrid downloads its `url`: the store answers with a 302 to a signed `dl.syntrope.app` link that lives 5 minutes, and a dropped connection resumes with `Range` while the link is valid. A `429` from the store's download limits is waited out for exactly as long as `Retry-After` says. The file must match `size` and `sha256`, or it is deleted. Then:
+
+| System | Store build | Install |
+|---|---|---|
+| macOS | `.dmg` | Mounted read-only; `Pingrid.app` is copied next to the running bundle once its identifier, version and CPU check out. A helper script swaps the bundles after Pingrid exits and opens the new one. |
+| Windows | NSIS `.exe` | Started with `/S /UPDATE /R`: silent, keeps shortcuts, starts Pingrid again. |
+| Linux | `.AppImage` | Copied next to the file in `$APPIMAGE`, renamed over it, started after Pingrid exits. |
+| Android | `.apk` | Handed to `PackageInstaller`. Android asks, and accepts only an APK signed with the same key. |
+
+Pingrid restarts by itself unless the resource editor holds unsaved changes; then it asks first. A copy that cannot replace itself links to the store page instead: `.deb`, `.rpm` and MSI installs, an app started from a read-only place (the disk image, or a copy macOS translocated), or a store build made for another CPU. tauri-plugin-updater is not used: it needs minisign signatures and `.app.tar.gz` archives, and the store serves ordinary installers.
+
+---
+
 ## Project layout
 
 ```
@@ -267,6 +284,7 @@ src/
     storageAdapter.ts  SQLite | IndexedDB | localStorage
     networkChecker.ts  Rust commands | fetch | proxy
     notifier.ts        OS, sound, Telegram, webhook
+    updater.ts         follows the Rust updater, restarts when nothing is unsaved
   engine/
     rules.ts           pure logic: anti-flapping, SSL thresholds, issuer heuristics, grid math (unit-tested)
     monitor.ts         polling loop, 15 s confirmation, SSL schedule, expiry timers
@@ -277,7 +295,9 @@ src-tauri/
   src/checker.rs       check_http, post_json, post_form
   src/awake.rs         keep_awake: OS display/idle-sleep assertion held on its own thread (desktop only)
   src/tls.rs           inspect_tls: rustls handshake that always completes, records real WebPKI verdict, parses leaf with x509-parser
+  src/updater/         updates from the syntrope store: version order, update file, download, per-OS install
   src/lib.rs           plugins, SQLite migrations, command registration, mobile entry point
+  gen/android/…/UpdaterPlugin.kt  PackageInstaller session for Android updates
 tools/pingrid-proxy.mjs  optional browser proxy
 public/                manifest, service worker, icons
 ```
@@ -290,10 +310,13 @@ Launch with `PINGRID_LOG_CHECKS=1` to print every check with a millisecond times
 open --env PINGRID_LOG_CHECKS=1 --stderr /tmp/pingrid-checks.log src-tauri/target/release/bundle/macos/Pingrid.app
 ```
 
+`PINGRID_UPDATE_AS=0.0.1` makes the updater treat the running app as that version, so a real update can be tried against the live store. Every try spends one of the store's downloads (two per app per address per day).
+
 ## Tests
 
 ```bash
 npm test                                   # alert rules, anti-flapping, issuer detection, grid layout, import/export
+cd src-tauri && cargo test                 # update protocol: version order, update file, file checks
 cd src-tauri && cargo test -- --ignored    # live network tests for check_http and inspect_tls
 ```
 
