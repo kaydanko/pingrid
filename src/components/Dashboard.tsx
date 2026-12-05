@@ -30,7 +30,7 @@ export function Dashboard({ onEdit }: { onEdit: (id: string) => void }) {
   return (
     <div
       ref={ref}
-      className={`min-h-0 flex-1 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] ${layout.scroll ? 'snap-y snap-proximity overflow-y-auto' : 'overflow-hidden'}`}
+      className={`min-h-0 flex-1 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] ${layout.scroll ? 'snap-y snap-proximity overflow-y-auto' : 'overflow-hidden'}`}
     >
       {measured && (
         <div
