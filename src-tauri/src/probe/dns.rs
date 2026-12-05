@@ -396,9 +396,16 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn public_resolvers() {
-        for u in ["dns://example.com", "dns://1.1.1.1/gmail.com?type=MX", "dns://example.com?type=TXT", "dns://1.1.1.1/one.one.one.one?expect=1.0.0.1"] {
+        for u in ["dns://example.com", "dns://1.1.1.1/gmail.com?type=MX", "dns://1.1.1.1/one.one.one.one?expect=1.0.0.1"] {
             let r = probe(&Url::parse(u).unwrap(), Duration::from_secs(5)).await;
             assert!(r.is_ok(), "{u}: {:?}", r.err());
+        }
+        // Without a named server, TXT needs the system's DNS server; Android does not tell apps which one it is.
+        let txt = probe(&Url::parse("dns://example.com?type=TXT").unwrap(), Duration::from_secs(5)).await;
+        if cfg!(target_os = "android") {
+            assert!(txt.unwrap_err().starts_with(UNSUPPORTED));
+        } else {
+            assert!(txt.is_ok(), "{:?}", txt.err());
         }
     }
 }
