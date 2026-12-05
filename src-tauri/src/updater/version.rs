@@ -26,13 +26,17 @@ struct Version<'a> {
 
 impl<'a> Version<'a> {
     fn parse(s: &'a str) -> Option<Self> {
-        let s = s.trim();
-        let s = s.split_once('+').map_or(s, |(v, _build)| v);
+        // After `-` and `+` only dot-separated [0-9A-Za-z-], as in semver: the
+        // version goes into a file name, so nothing else may get through.
+        let (s, build) = match s.split_once('+') {
+            Some((v, build)) => (v, Some(build)),
+            None => (s, None),
+        };
         let (core, pre) = match s.split_once('-') {
             Some((core, pre)) => (core, Some(pre)),
             None => (s, None),
         };
-        if pre.is_some_and(|p| p.is_empty() || p.split('.').any(str::is_empty)) {
+        if pre.is_some_and(|p| !identifiers(p)) || build.is_some_and(|b| !identifiers(b)) {
             return None;
         }
         let core = core
@@ -93,6 +97,11 @@ fn compare_pre(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// One or more dot-separated identifiers of [0-9A-Za-z-].
+fn identifiers(s: &str) -> bool {
+    s.split('.').all(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
 fn numeric(s: &str) -> Option<u64> {
     if s.bytes().all(|b| b.is_ascii_digit()) {
         s.parse().ok()
@@ -147,6 +156,17 @@ mod tests {
             assert!(!is_valid(bad), "{bad:?} should not parse");
             assert!(!is_newer(bad, "0.1.0"), "{bad:?} must not count as an update");
             assert!(!is_newer("9.9.9", bad), "nothing is newer than garbage {bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_version_cannot_carry_a_path() {
+        // The version names the downloaded file: pingrid-{version}.{ext}.
+        for bad in ["1.0.0+/../../x", "1.0.0+..", "1.0.0-a/b", "1.0.0+a\\b", "1.0.0-be ta", "1.0.0+", " 1.0.0", "1.0.0\n"] {
+            assert!(!is_valid(bad), "{bad:?} should not parse");
+        }
+        for good in ["1.0.0-beta-2", "1.0.0+build.7", "1.0.0-rc.1+exp.sha.5114f85"] {
+            assert!(is_valid(good), "{good:?} should parse");
         }
     }
 }
